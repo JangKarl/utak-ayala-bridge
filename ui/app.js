@@ -337,6 +337,7 @@ for (const id of ["btn-copy", "btn-copy2"]) {
     setTimeout(() => ($(id).textContent = "Copy"), 1500);
   });
 }
+for (const id of ["btn-pair", "btn-pair2"]) $(id).addEventListener("click", () => call("pair"));
 $("btn-logs").addEventListener("click", () => call("openLogs"));
 $("btn-fix").addEventListener("click", () => call("fixConnection"));
 for (const id of ["ip-setup", "ip-status"]) {

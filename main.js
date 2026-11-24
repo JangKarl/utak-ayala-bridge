@@ -1,14 +1,6 @@
 const {
-  app,
-  Tray,
-  Menu,
-  shell,
-  Notification,
-  dialog,
-  clipboard,
-  BrowserWindow,
-  ipcMain,
-  nativeTheme,
+  app, Tray, Menu, shell, Notification, dialog, safeStorage,
+  clipboard, BrowserWindow, ipcMain, nativeTheme,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const path = require("path");
@@ -75,6 +67,8 @@ const { TEMP_DIR } = require("./src/constants/ayala");
 const { nowTz } = require("./src/utils");
 const {
   startServer,
+  startLegacyServer,
+  LEGACY_HTTP_PORT,
   restartJobs,
   getLocalIPAddress,
   listLocalIPv4Addresses,
@@ -89,6 +83,12 @@ const APP_NAME = "UTAK Mall Bridge";
 app.setAppUserModelId("com.ayala.bridge");
 const NOTIFY_ICON = path.join(__dirname, "assets", "icon.ico");
 
+const { BridgeSecurity } = require("./src/security/bridgeSecurity");
+const { showPairingWindow } = require("./src/security/pairingWindow");
+
+let bridgeSecurity;
+let renewingCertificate = false;
+let legacyServer = null;
 let tray = null;
 let currentIP = null;
 let ipWatcherInterval = null;
@@ -102,6 +102,39 @@ const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000; // 6 hours
 // Once an update is downloaded, how often we re-check for a safe window to
 // apply it automatically (no reprocess in flight, no terminal online).
 const AUTO_INSTALL_RETRY_MS = 15 * 60 * 1000; // 15 minutes
+
+// Old POS (pre-HTTPS builds) reach the bridge on HTTP 3800 until this is turned
+// off for the store. On by default so updating the bridge never strands them.
+async function setLegacyHttp(enabled) {
+  if (enabled && !legacyServer) {
+    try {
+      legacyServer = await startLegacyServer();
+      log.warn(`[LegacyHttp] Old POS allowed on http port ${LEGACY_HTTP_PORT} (unauthenticated)`);
+    } catch (err) {
+      log.error(`[LegacyHttp] Could not open port ${LEGACY_HTTP_PORT}:`, err.message);
+    }
+  } else if (!enabled && legacyServer) {
+    legacyServer.closeAllConnections();
+    legacyServer.close();
+    legacyServer = null;
+    log.info(`[LegacyHttp] Port ${LEGACY_HTTP_PORT} closed; only paired HTTPS POS can connect`);
+  }
+}
+
+async function toggleLegacyHttp(menuItem) {
+  if (!menuItem.checked) {
+    const choice = await dialog.showMessageBox({
+      type: "warning", title: "Turn off old POS access",
+      message: "POS devices that are not updated and paired will lose the bridge. Turn off HTTP port " + LEGACY_HTTP_PORT + "?",
+      buttons: ["Cancel", "Turn off"], defaultId: 0, cancelId: 0,
+    });
+    if (choice.response !== 1) return buildAndSetTrayMenu(currentIP);
+  }
+  userConfig.allowLegacyHttp = menuItem.checked;
+  saveUserConfig();
+  await setLegacyHttp(menuItem.checked);
+  buildAndSetTrayMenu(currentIP);
+}
 
 function saveUserConfig() {
   try {
@@ -134,7 +167,7 @@ function selectBridgeIp(address) {
   buildAndSetTrayMenu(currentIP);
   new Notification({ icon: NOTIFY_ICON,
     title: `${APP_NAME} — Bridge IP Set`,
-    body: `POS devices should connect to http://${currentIP}:${PORT}. Make sure the bridge IP in the POS mall settings matches.`,
+    body: `POS devices should connect to https://${currentIP}:${PORT}. Make sure the bridge IP in the POS mall settings matches.`,
   }).show();
 }
 
@@ -270,6 +303,29 @@ function buildAndSetTrayMenu(localIP) {
     { label: `Mall: ${MALL_NAME}`, enabled: false },
     { type: "separator" },
     ...(MALL === "acc" ? accMenuItems() : ayalaMenuItems(localIP)),
+    { label: `HTTPS Port: ${PORT}`, enabled: false },
+    { label: `Allow old POS (HTTP port ${LEGACY_HTTP_PORT})`, type: "checkbox", checked: !!legacyServer, click: toggleLegacyHttp },
+    { label: "Pair / Revoke POS", click: () => showPairingWindow(bridgeSecurity, getEffectiveIP) },
+    { label: "Certificate expires: " + new Date(bridgeSecurity.state.identity.expiresAt).toLocaleDateString(), enabled: false },
+    { label: "Renew HTTPS Certificate", click: async () => {
+      if (renewingCertificate) return;
+      renewingCertificate = true;
+      try {
+        const choice = await dialog.showMessageBox({
+          type: "warning", title: "Renew bridge certificate",
+          message: "This restarts the bridge and removes every POS pairing. Re-pair all POS devices afterward. Continue?",
+          buttons: ["Cancel", "Renew and restart"], defaultId: 0, cancelId: 0,
+        });
+        if (choice.response !== 1) return;
+        await bridgeSecurity.renew();
+        app.relaunch();
+        app.isQuitting = true;
+        app.quit();
+      } catch (error) {
+        dialog.showErrorBox("Certificate renewal failed", error.message);
+      } finally { renewingCertificate = false; }
+    } },
+    { type: "separator" },
     { label: "View Logs", click: openLogs },
     { label: "Fix Connection", click: launchFixConnection },
     ...(MALL === "ayala"
@@ -372,12 +428,12 @@ function ayalaMenuItems(localIP) {
           buildAndSetTrayMenu(newIP);
           new Notification({ icon: NOTIFY_ICON,
             title: `${APP_NAME} — IP Updated`,
-            body: `New IP: http://${newIP}:${PORT}\nUpdate your POS configuration.`,
+            body: `New IP: https://${newIP}:${PORT}\nUpdate your POS configuration.`,
           }).show();
         } else {
           new Notification({ icon: NOTIFY_ICON,
             title: `${APP_NAME}`,
-            body: `IP unchanged: http://${newIP}:${PORT}`,
+            body: `IP unchanged: https://${newIP}:${PORT}`,
           }).show();
         }
       },
@@ -772,6 +828,7 @@ const uiActions = {
   },
   sendNow: () => runAccSync(),
   openFolder: () => (MALL === "acc" ? openAccFolder() : shell.openPath(UPLOADS_DIR)),
+  pair: () => showPairingWindow(bridgeSecurity, getEffectiveIP),
   openLogs: () => openLogs(),
   fixConnection: () => launchFixConnection(),
   setBridgeIp: (ip) => {
@@ -802,14 +859,18 @@ if (!gotTheLock) {
     if (app.isReady()) openWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // Start the Express server
     try {
-      startServer();
+      bridgeSecurity = await BridgeSecurity.open({ file: path.join(app.getPath("userData"), "https-security.bin"), storage: safeStorage });
+      await startServer(bridgeSecurity);
+      await setLegacyHttp(userConfig.allowLegacyHttp !== false);
       log.info("Bridge server started successfully.");
     } catch (err) {
-      log.error("Failed to start bridge server:", err);
+      log.error("[Startup] Failed to start secure bridge server:", err.message);
+      dialog.showErrorBox("Secure bridge could not start", err.message);
       app.quit();
+      return;
     }
 
     // Check for updates silently on startup. checkForUpdates() returns a
@@ -862,7 +923,7 @@ if (!gotTheLock) {
             buildAndSetTrayMenu(newIP);
             new Notification({ icon: NOTIFY_ICON,
               title: `${APP_NAME} — IP Changed`,
-              body: `New IP: http://${newIP}:${PORT}\nUpdate your POS configuration.`,
+              body: `New IP: https://${newIP}:${PORT}\nUpdate your POS configuration.`,
             }).show();
           } else {
             buildAndSetTrayMenu(currentIP);
@@ -895,12 +956,12 @@ if (!gotTheLock) {
     if (previousVersion && previousVersion !== runningVersion) {
       new Notification({ icon: NOTIFY_ICON,
         title: `${APP_NAME} — Updated`,
-        body: `Updated to v${runningVersion} (was v${previousVersion}). Running on http://${currentIP}:${PORT}`,
+        body: `Updated to v${runningVersion} (was v${previousVersion}). Running on https://${currentIP}:${PORT}`,
       }).show();
     } else {
       new Notification({ icon: NOTIFY_ICON,
         title: `${APP_NAME} Started`,
-        body: `Bridge is running on http://${currentIP}:${PORT}`,
+        body: `Bridge is running on https://${currentIP}:${PORT}`,
       }).show();
     }
     if (previousVersion !== runningVersion) {

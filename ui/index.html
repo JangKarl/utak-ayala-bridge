@@ -151,7 +151,7 @@ button.view[aria-pressed="true"]{border-color:var(--brand);color:var(--brand-str
     <div class="card">
       <h2>Point the POS tablets at this laptop</h2>
       <p class="muted">On each POS: Ayala settings → Bridge IP. Enter this address. If this laptop has more than one network, pick the store Wi-Fi or LAN one.</p>
-      <div class="row"><div class="big" id="ay-addr"></div><button id="btn-copy">Copy</button></div>
+      <div class="row"><div class="big" id="ay-addr"></div><button id="btn-copy">Copy</button><button class="primary" id="btn-pair">Pair a POS</button></div>
       <div class="row"><label for="ip-setup" class="muted">Network</label><select id="ip-setup"></select></div>
       <div class="row" aria-live="polite"><span class="chip" id="ay-first"></span><span class="muted" id="ay-first-hint"></span></div>
       <div class="row"><button class="primary" id="btn-ay-done">Done</button></div>
@@ -225,7 +225,7 @@ button.view[aria-pressed="true"]{border-color:var(--brand);color:var(--brand-str
     </div>
     <div class="card">
       <h3>POS tablets</h3>
-      <div class="row"><span class="muted">Tablets connect to</span><span class="big" id="ay-addr2"></span><button id="btn-copy2">Copy</button></div>
+      <div class="row"><span class="muted">Tablets connect to</span><span class="big" id="ay-addr2"></span><button id="btn-copy2">Copy</button><button id="btn-pair2">Pair / revoke POS</button></div>
       <div class="row"><label for="ip-status" class="muted">Network</label><select id="ip-status"></select></div>
       <div class="tablebox"><table>
         <thead><tr><th>Status</th><th>Terminal</th><th>Device</th><th>Last seen</th></tr></thead>

@@ -1,5 +1,7 @@
-const express = require("express");
-const cors = require("cors");
+const https = require("node:https");
+const { createSecureApp } = require("./src/security/secureApp");
+const { HTTPS_PORT } = require("./src/security/bridgeSecurity");
+const { startLegacyHttp, LEGACY_HTTP_PORT } = require("./src/security/legacyHttp");
 const fs = require("fs");
 const path = require("path");
 const log = require("electron-log");
@@ -9,13 +11,15 @@ const log = require("electron-log");
 // since dotenv skips vars that are already set).
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
-const { PORT, UPLOADS_DIR } = require("./src/constants/ayala");
+const { UPLOADS_DIR } = require("./src/constants/ayala");
 const { getLocalIPAddress, listLocalIPv4Addresses } = require("./src/utils");
 const { startTimeWatcher } = require("./src/jobs/timeWatcher");
 
 // Which mall this PC serves; main.js sets it from config.json. Unset means
 // Ayala, so every PC installed before the selector existed keeps working.
-const MALL = process.env.BRIDGE_MALL === "acc" ? "acc" : "ayala";
+const MALL = ["acc", "araneta"].includes(process.env.BRIDGE_MALL)
+  ? process.env.BRIDGE_MALL
+  : "ayala";
 
 // Only the selected mall's modules load: Ayala's services hydrate state and
 // create C:\AYALA folders at require time, which an ACC PC has no use for.
@@ -26,6 +30,13 @@ if (MALL === "acc") {
     routes: require("./src/routes/acc.routes"),
     initJobs: job.initAccJobs,
     restartJobs: job.restartAccJobs,
+  };
+} else if (MALL === "araneta") {
+  // Files are rewritten on each request; there is nothing to schedule.
+  mall = {
+    routes: require("./src/routes/araneta.routes"),
+    initJobs: () => {},
+    restartJobs: () => {},
   };
 } else {
   const job = require("./src/jobs/ayala.job");
@@ -40,22 +51,16 @@ if (MALL === "ayala" && !fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-// Express App Setup
-const app = express();
-app.use(cors());
-// A tablet back online drains its queued sales in one batch.
-app.use(express.json(MALL === "acc" ? { limit: "5mb" } : undefined));
-
-// Routes
-app.use("/", mall.routes);
-
 /**
  * Starts the Express server and initializes background jobs.
  */
-const startServer = () => {
-  app.listen(PORT, () => {
+const startServer = (security) => new Promise((resolve, reject) => {
+  const server = https.createServer(security.tlsOptions(), createSecureApp(security, mall.routes));
+  server.once("error", reject);
+  server.listen(HTTPS_PORT, () => {
+    resolve(server);
     log.info(
-      `Bridge (${MALL}) server running on http://${getLocalIPAddress()}:${PORT}`,
+      `Bridge (${MALL}) server running on https://${getLocalIPAddress()}:${HTTPS_PORT}`,
     );
 
     // Initialize scheduled jobs
@@ -69,18 +74,23 @@ const startServer = () => {
       mall.restartJobs();
     });
   });
-};
+});
 
 if (require.main === module) {
-  startServer();
+  throw new Error("Start the Electron app to access Windows secure storage and pairing.");
 }
+
+/** Migration window: old POS builds keep reaching the bridge over HTTP until turned off. */
+const startLegacyServer = () => startLegacyHttp(mall.routes);
 
 module.exports = {
   startServer,
+  startLegacyServer,
+  LEGACY_HTTP_PORT,
   restartJobs: () => mall.restartJobs(),
   getLocalIPAddress,
   listLocalIPv4Addresses,
   UPLOADS_DIR,
-  PORT,
+  PORT: HTTPS_PORT,
   MALL,
 };
