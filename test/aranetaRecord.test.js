@@ -66,3 +66,28 @@ test("store rewrites the file per sale, flags on close, carries the grand total"
   assert.strictEqual(store.zCountFor("261126"), 8);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// utak-dev 2026-12-01, as stored: a cash Tea fully refunded, then a GCash Coffee; 10% service.
+const REFUND_DAY = [
+  { key: "1796110248", val: { items: [
+    { _defaultVatType: "vatable", price: 80, quantity: 1, refundReason: "test", refunded: true, service: 10, serviceBasis: "vatExclusive", title: "Tea" },
+    { _defaultVatType: "vatable", index: 0, price: 80, quantity: -1, refund: 1796110529, service: 10, serviceBasis: "vatExclusive", title: "Tea" },
+  ], paymentReceived: 1000, paymentType: "Cash", receiptNo: 21, total: 0 } },
+  { key: "1796110474", val: { items: [
+    { _defaultVatType: "vatable", price: 100, quantity: 1, service: 10, serviceBasis: "vatExclusive", title: "Coffee" },
+  ], paymentType: "gcash", receiptNo: 22, total: 108.93 } },
+];
+
+test("a refund nets out of tenders, sales and the grand total, like the POS Z", () => {
+  const a = fields(buildRecord({ day: "261201", txns: REFUND_DAY, oldGrandTotal: 1881.33 }));
+  const n = (i) => Number(f(a, i));
+  assert.strictEqual(n(35), 0); // cash: the Tea's payment was refunded
+  assert.strictEqual(n(38), 108.93); // GCash → other tender
+  assert.strictEqual(n(6), 1990.26); // NGT = POS grand total (1881.33 + 0 + 108.93)
+  assert.strictEqual(n(32), 100); // VAT-inclusive sales: Coffee only
+  assert.strictEqual(n(45), 8.93); // service: Coffee only
+  assert.strictEqual(n(29), 108.93); // GS
+  assert.strictEqual(n(31), 87.14); // refund still reported
+  assert.strictEqual(n(9), +(n(29) - n(22) - n(45)).toFixed(2)); // NS ties
+  assert.deepStrictEqual([n(47), n(48), n(49), n(52)], [21, 22, 2, 0]);
+});

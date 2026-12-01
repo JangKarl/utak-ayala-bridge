@@ -67,7 +67,8 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     if (!val) continue;
     const $txn = new Transaction({ key, val });
     const items = $txn.items.filter(Boolean);
-    const sales = items.filter((i) => !i.original?.refund && !i.original?.voided);
+    // Refund lines stay in, negative, so a refund nets out the way the POS Z does it.
+    const sales = items.filter((i) => !i.original?.voided);
     for (const i of items) {
       if (i.original?.voided) voidAmt += Math.abs(i.total) / MP;
       else if (i.original?.refund) refundAmt += Math.abs(i.total) / MP;
@@ -82,17 +83,18 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     if (!sales.length) continue;
 
     for (const i of sales) {
+      const sign = i.original?.refund ? -1 : 1;
       for (const part of i._parts?.values ? Object.values(i._parts.values) : [i]) {
-        svc += Math.abs(part.service ?? 0) / MP;
-        const net = Math.abs(part.netSales ?? 0) / MP;
+        svc += (sign * Math.abs(part.service ?? 0)) / MP;
+        const net = (sign * Math.abs(part.netSales ?? 0)) / MP;
         if (part.vatType === "vatable") vs += net;
         else nvs += net; // vatExempt and zeroVat share field 33
       }
-      if (i.itmDiscount && i.itmDiscType) disc[discountField(i.itmDiscType, dMap)] += Math.abs(i.itmDiscount) / MP;
-      if (i.txnDiscount && i.txnDiscType) disc[discountField(i.txnDiscType, dMap)] += Math.abs(i.txnDiscount) / MP;
+      if (i.itmDiscount && i.itmDiscType) disc[discountField(i.itmDiscType, dMap)] += (sign * Math.abs(i.itmDiscount)) / MP;
+      if (i.txnDiscount && i.txnDiscType) disc[discountField(i.txnDiscType, dMap)] += (sign * Math.abs(i.txnDiscount)) / MP;
       if (i.original?.paxDiscount && i._parts?.values) {
         for (const [type, part] of Object.entries(i._parts.values)) {
-          if (part.discount) disc[discountField(type, dMap)] += Math.abs(part.discount) / MP;
+          if (part.discount) disc[discountField(type, dMap)] += (sign * Math.abs(part.discount)) / MP;
         }
       }
     }
@@ -101,7 +103,8 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     // ponytail: a split payment with a partial refund lands on one tender.
     const kept = sales.reduce((s, i) => s + i.total, 0) / MP;
     const pays = $txn.payments.filter((p) => p.value > 0);
-    const lines = sales.length === items.length && pays.length
+    const touched = items.some((i) => i.original?.voided || i.original?.refund || i.original?.refunded);
+    const lines = !touched && pays.length
       ? pays.map((p) => [p.type, p.value / MP])
       : [[pays[0]?.type || $txn.paymentType, kept]];
     const seen = new Set();
