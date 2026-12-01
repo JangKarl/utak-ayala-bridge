@@ -27,7 +27,7 @@ function banner(id, r) {
 }
 
 function show(view) {
-  for (const v of ["v-mall", "v-accsetup", "v-ayalasetup", "v-acc", "v-ayala"]) $(v).hidden = v !== view;
+  for (const v of ["v-mall", "v-accsetup", "v-ayalasetup", "v-acc", "v-ayala", "v-araneta"]) $(v).hidden = v !== view;
   $("v-help").hidden = view === "v-mall";
 }
 
@@ -200,6 +200,21 @@ function renderTrail(d) {
     <tbody>${lines.map(([k, vals]) => `<tr><th scope="row">${k}</th>${vals.map((v) => `<td class="num">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
+const peso2 = (n) => (typeof n === "number" ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—");
+
+function renderAraneta(s) {
+  const a = s.araneta;
+  $("ar-addr").textContent = `${s.bridgeIp}:${s.port}`;
+  fillIps($("ip-araneta"), s);
+  $("ar-done-row").hidden = !s.welcome;
+  $("ar-folder").textContent = a.folder;
+  $("ar-days").innerHTML = a.days.length
+    ? a.days.map((d) => `<tr><td>${esc(dayLabel(d.day))}</td>
+        <td>${d.closedAt ? `<span class="chip ok">Closed</span>` : `<span class="chip warn">Open</span>`}</td>
+        <td class="num">${d.txnCount || 0}</td><td class="num">${esc(peso2(d.newGrandTotal))}</td><td>${esc(when(d.writtenAt))}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">No files yet. The first sale from a paired tablet writes today's file.</td></tr>`;
+}
+
 // Setup screen: turns green the moment a tablet reaches this laptop.
 function renderAyalaFirst(y) {
   const on = y.devices.find((d) => d.online);
@@ -210,7 +225,7 @@ function renderAyalaFirst(y) {
 
 function render(s) {
   state = s;
-  const mallName = s.mall === "acc" ? "Rockwell" : "Ayala";
+  const mallName = { acc: "Rockwell", araneta: "Araneta" }[s.mall] || "Ayala";
   $("hdr").textContent = `${mallName} · v${s.version}${s.beta ? " beta" : ""}${s.updateReady ? ` · update v${s.updateReady} ready` : ""}`;
   $("foot").textContent = `Bridge running on ${s.bridgeIp}:${s.port}`;
   const addr = `${s.bridgeIp}:${s.port}`;
@@ -222,6 +237,10 @@ function render(s) {
   document.querySelectorAll(".choice").forEach((b) => b.classList.toggle("current", b.dataset.mall === s.mall));
 
   if (s.welcome && !s.mallChosen) return show("v-mall");
+  if (s.mall === "araneta") {
+    renderAraneta(s);
+    return show("v-araneta");
+  }
   if (s.mall === "acc") {
     if (!s.acc.setUp && accStep !== "folder") accStep = "code";
     else if (s.welcome && !accStep) accStep = "folder";
@@ -330,17 +349,26 @@ $("ay-days").addEventListener("click", (e) => {
   refresh().then(() => $("ay-trail").scrollIntoView({ behavior: "smooth", block: "start" }));
 });
 $("btn-folder-ay").addEventListener("click", async () => banner("ay-folder-msg", await call("chooseFolder")));
-for (const id of ["btn-copy", "btn-copy2"]) {
+for (const id of ["btn-copy", "btn-copy2", "btn-copy3"]) {
   $(id).addEventListener("click", async () => {
     await call("copyAddress");
     $(id).textContent = "Copied ✓";
     setTimeout(() => ($(id).textContent = "Copy"), 1500);
   });
 }
-for (const id of ["btn-pair", "btn-pair2"]) $(id).addEventListener("click", () => call("pair"));
+for (const id of ["btn-pair", "btn-pair2", "btn-pair3"]) $(id).addEventListener("click", () => call("pair"));
+$("btn-open-ar").addEventListener("click", async () => banner("ar-folder-msg", await call("openFolder")));
+$("btn-folder-ar").addEventListener("click", async () => {
+  banner("ar-folder-msg", await call("chooseFolder"));
+  refresh();
+});
+$("btn-ar-done").addEventListener("click", async () => {
+  await call("finishSetup");
+  refresh();
+});
 $("btn-logs").addEventListener("click", () => call("openLogs"));
 $("btn-fix").addEventListener("click", () => call("fixConnection"));
-for (const id of ["ip-setup", "ip-status"]) {
+for (const id of ["ip-setup", "ip-status", "ip-araneta"]) {
   $(id).addEventListener("change", async (e) => {
     await call("setBridgeIp", e.target.value);
     refresh();

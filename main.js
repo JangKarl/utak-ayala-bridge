@@ -37,11 +37,12 @@ if (userConfig.ayalaFolder) {
   process.env.UPLOADS_DIR = userConfig.ayalaFolder;
 }
 // Mall selector: unset means Ayala, so existing installs are unaffected.
-const MALL = userConfig.mall === "acc" ? "acc" : "ayala";
+const MALL = ["acc", "araneta"].includes(userConfig.mall) ? userConfig.mall : "ayala";
 // "acc" stays the setting; stores see the mall's name. ACC names the file.
-const MALL_NAME = MALL === "acc" ? "Rockwell" : "Ayala";
+const MALL_NAME = { acc: "Rockwell", araneta: "Araneta" }[MALL] || "Ayala";
 process.env.BRIDGE_MALL = MALL;
 applyAccEnv();
+if (userConfig.araneta?.folder) process.env.ARANETA_FOLDER = userConfig.araneta.folder;
 
 // The ACC services read these on every call, so a change applies without
 // a restart.
@@ -76,6 +77,7 @@ const {
   PORT,
 } = require("./bridge");
 const { accSender, describeSync } = require("./src/services/accSender.service");
+const { aranetaStore } = require("./src/services/aranetaStore.service");
 
 const APP_NAME = "UTAK Mall Bridge";
 // Windows names and badges notifications by this ID. It must equal build.appId
@@ -223,6 +225,7 @@ autoUpdater.on("error", (err) => {
 // safe: if the state can't be read, treat it as busy and never install blindly.
 function isReprocessBusy() {
   if (MALL === "acc") return accSender().running; // never mid-write to the ACC folder
+  if (MALL === "araneta") return false; // each write is atomic and quick
   try {
     return reprocessStateService.listPending().length > 0;
   } catch (err) {
@@ -232,7 +235,7 @@ function isReprocessBusy() {
 }
 
 function onlineDeviceCount() {
-  if (MALL === "acc") return 0; // tablets queue sales while the bridge restarts
+  if (MALL !== "ayala") return 0; // tablets queue sales while the bridge restarts
   try {
     return terminalRegistryService.listDevices().filter((d) => d.online).length;
   } catch (_) {
@@ -302,7 +305,11 @@ function buildAndSetTrayMenu(localIP) {
     { label: `Open ${APP_NAME}`, click: openWindow },
     { label: `Mall: ${MALL_NAME}`, enabled: false },
     { type: "separator" },
-    ...(MALL === "acc" ? accMenuItems() : ayalaMenuItems(localIP)),
+    ...(MALL === "acc"
+      ? accMenuItems()
+      : MALL === "araneta"
+        ? aranetaMenuItems()
+        : ayalaMenuItems(localIP)),
     { label: `HTTPS Port: ${PORT}`, enabled: false },
     { label: `Allow old POS (HTTP port ${LEGACY_HTTP_PORT})`, type: "checkbox", checked: !!legacyServer, click: toggleLegacyHttp },
     { label: "Pair / Revoke POS", click: () => showPairingWindow(bridgeSecurity, getEffectiveIP) },
@@ -498,6 +505,75 @@ function accMenuItems() {
     { label: "Paste ACC Setup Code", click: pasteAccSetupCode },
     { type: "separator" },
   ];
+}
+
+function aranetaMenuItems() {
+  const last = aranetaStore().days(1)[0];
+  return [
+    {
+      label: `Bridge IP: ${currentIP}`,
+      submenu: bridgeIpItems(),
+    },
+    { type: "separator" },
+    {
+      label: last
+        ? `Last file: ${last.day} (${last.txnCount || 0} sales)${last.closedAt ? ", closed" : ""}`
+        : "Last file: none yet",
+      enabled: false,
+    },
+    { label: "Open Araneta Folder", click: openAranetaFolder },
+    { label: `Araneta folder: ${aranetaStore().folder()}`, enabled: false },
+    { label: "Select Araneta Folder", click: selectAranetaFolder },
+    { type: "separator" },
+  ];
+}
+
+// COIN collects from this folder; default C:\ARANETA per Araneta's guide.
+async function chooseAranetaFolder(parent) {
+  try {
+    const result = await dialog.showOpenDialog(parent, {
+      title: "Select the folder COIN reads (default C:\\ARANETA)",
+      defaultPath: aranetaStore().folder(),
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const folder = result.filePaths[0];
+    const probe = path.join(folder, `.utak-write-test-${Date.now()}`);
+    try {
+      fs.writeFileSync(probe, "");
+      fs.unlinkSync(probe);
+    } catch (err) {
+      log.warn(`[Araneta] folder not writable: ${folder}: ${err.message}`);
+      return { ok: false, message: `Can't save files to ${folder} (${err.message}). The Araneta folder was not changed.` };
+    }
+    userConfig.araneta = { ...userConfig.araneta, folder };
+    saveUserConfig();
+    process.env.ARANETA_FOLDER = folder;
+    log.info(`[Araneta] folder set to ${folder}`);
+    buildAndSetTrayMenu(currentIP);
+    return { ok: true, message: `Araneta folder set to ${folder}` };
+  } catch (err) {
+    log.error("[Araneta] folder select failed:", err);
+    return { ok: false, message: `Selecting the Araneta folder failed: ${err.message}` };
+  }
+}
+
+async function selectAranetaFolder() {
+  const r = await chooseAranetaFolder();
+  if (!r) return;
+  if (r.ok) new Notification({ icon: NOTIFY_ICON, title: APP_NAME, body: r.message }).show();
+  else dialog.showErrorBox(APP_NAME, r.message);
+}
+
+async function openAranetaFolder() {
+  const folder = aranetaStore().folder();
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+  } catch (_) {
+    // openPath below reports the real problem
+  }
+  const err = await shell.openPath(folder);
+  return err ? { ok: false, message: `Can't open ${folder}: ${err}` } : { ok: true };
 }
 
 // The mall is picked once, on a fresh install's setup screen. A wrong switch
@@ -763,6 +839,12 @@ function uiState() {
     ips: listLocalIPv4Addresses(),
     port: PORT,
   };
+  if (MALL === "araneta") {
+    return {
+      ...base,
+      araneta: { folder: aranetaStore().folder(), days: aranetaStore().days(7) },
+    };
+  }
   if (MALL === "acc") {
     const st = accSender().status();
     return {
@@ -792,7 +874,7 @@ function uiState() {
 const uiActions = {
   state: () => uiState(),
   chooseMall: (mall) => {
-    if (mall !== "acc" && mall !== "ayala") return { ok: false, message: "Unknown mall." };
+    if (!["acc", "ayala", "araneta"].includes(mall)) return { ok: false, message: "Unknown mall." };
     if (mallLocked()) return { ok: false, message: "The mall is already set. Only UTAK support can change it." };
     if (mall === MALL) {
       userConfig.mall = mall;
@@ -809,7 +891,12 @@ const uiActions = {
     const s = await runAccSync();
     return { ok: s.ok, saved: true, message: `${r.message} ${s.message}` };
   },
-  chooseFolder: () => (MALL === "acc" ? chooseAccFolder(win) : chooseUploadsDir(win)),
+  chooseFolder: () =>
+    MALL === "acc"
+      ? chooseAccFolder(win)
+      : MALL === "araneta"
+        ? chooseAranetaFolder(win)
+        : chooseUploadsDir(win),
   dayDetail: ({ ccode, day } = {}) => {
     if (!/^\d+$/.test(String(ccode)) || !/^\d{6}$/.test(String(day))) return null;
     return ayalaDayDetail({ dir: UPLOADS_DIR, tempDir: TEMP_DIR, ccode, day });
@@ -827,7 +914,12 @@ const uiActions = {
     return { ok: true, message: `Copied ${currentIP}` };
   },
   sendNow: () => runAccSync(),
-  openFolder: () => (MALL === "acc" ? openAccFolder() : shell.openPath(UPLOADS_DIR)),
+  openFolder: () =>
+    MALL === "acc"
+      ? openAccFolder()
+      : MALL === "araneta"
+        ? openAranetaFolder()
+        : shell.openPath(UPLOADS_DIR),
   pair: () => showPairingWindow(bridgeSecurity, getEffectiveIP),
   openLogs: () => openLogs(),
   fixConnection: () => launchFixConnection(),

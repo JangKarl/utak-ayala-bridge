@@ -1,0 +1,161 @@
+const fs = require("fs");
+const path = require("path");
+const moment = require("moment-timezone");
+const log = require("electron-log");
+const { TEMP_DIR, TIMEZONE } = require("../constants/ayala");
+const { atomicWriteFile } = require("../utils");
+const { buildRecord } = require("../araneta/buildRecord");
+
+const DEFAULT_FOLDER = "C:\\ARANETA";
+const KEEP_DAYS = 45;
+
+// The day's sales on this PC; every sale rewrites MMDDYYYY.txt in COIN's folder
+// and the close adds Z<MMDDYYYY>.FLG. state.json: { config, days: { YYMMDD: {...} } }
+class AranetaStore {
+  constructor(dir = process.env.ARANETA_STATE_DIR || path.join(TEMP_DIR, "araneta"), now = () => Date.now()) {
+    this.now = now;
+    this.txnDir = path.join(dir, "txns");
+    this.statePath = path.join(dir, "state.json");
+    fs.mkdirSync(this.txnDir, { recursive: true });
+    this.state = { config: {}, days: {} };
+    try {
+      Object.assign(this.state, JSON.parse(fs.readFileSync(this.statePath, "utf8")));
+    } catch (_) {
+      /* first run */
+    }
+  }
+
+  folder() {
+    return process.env.ARANETA_FOLDER || DEFAULT_FOLDER;
+  }
+
+  save() {
+    atomicWriteFile(this.statePath, JSON.stringify(this.state, null, 2));
+  }
+
+  day(d) {
+    if (!this.state.days[d]) this.state.days[d] = {};
+    return this.state.days[d];
+  }
+
+  static dayOf(txnKey) {
+    return moment.unix(Number(txnKey)).tz(TIMEZONE).format("YYMMDD");
+  }
+
+  setConfig(config) {
+    if (!config || typeof config !== "object") return;
+    this.state.config = { ...this.state.config, ...config };
+    this.save();
+  }
+
+  /** Appends sales; the latest copy of a transaction wins (refunds, voids). */
+  putTxns(txns, d) {
+    const days = new Set();
+    for (const { key, val } of txns) {
+      const day = d || AranetaStore.dayOf(key);
+      fs.appendFileSync(path.join(this.txnDir, `${day}.jsonl`), JSON.stringify({ key: String(key), val }) + "\n");
+      days.add(day);
+    }
+    return [...days];
+  }
+
+  txnList(d) {
+    let raw = "";
+    try {
+      raw = fs.readFileSync(path.join(this.txnDir, `${d}.jsonl`), "utf8");
+    } catch (_) {
+      return [];
+    }
+    const byKey = new Map();
+    for (const line of raw.split("\n")) {
+      if (!line) continue;
+      try {
+        const t = JSON.parse(line);
+        byKey.set(t.key, t.val);
+      } catch (_) {
+        /* torn last line after a power cut */
+      }
+    }
+    return [...byKey].map(([key, val]) => ({ key, val }));
+  }
+
+  /** The POS's own figures win; otherwise carry the previous day's new grand total. */
+  oldGrandTotalFor(d) {
+    const own = this.state.days[d]?.oldGrandTotal;
+    if (typeof own === "number") return own;
+    const prev = Object.keys(this.state.days)
+      .filter((k) => k < d && typeof this.state.days[k].newGrandTotal === "number")
+      .sort()
+      .pop();
+    if (prev) return this.state.days[prev].newGrandTotal;
+    return Number(this.state.config.startingGrandTotal) || 0;
+  }
+
+  zCountFor(d) {
+    const own = this.state.days[d]?.zCount;
+    if (own) return own;
+    const prev = Object.keys(this.state.days)
+      .filter((k) => k < d && this.state.days[k].zCount)
+      .sort()
+      .pop();
+    return prev ? this.state.days[prev].zCount + 1 : Number(this.state.config.startingZCount) || 1;
+  }
+
+  /** Rebuilds day d's file in the COIN folder; adds the Z flag once closed. */
+  write(d) {
+    const rec = buildRecord({
+      day: d,
+      txns: this.txnList(d),
+      config: this.state.config,
+      oldGrandTotal: this.oldGrandTotalFor(d),
+      zCount: this.zCountFor(d),
+    });
+    const folder = this.folder();
+    fs.mkdirSync(folder, { recursive: true });
+    atomicWriteFile(path.join(folder, rec.filename), rec.content);
+    const day = this.day(d);
+    if (day.closedAt) {
+      // ponytail: empty flag file; the guide gives no content for it.
+      atomicWriteFile(path.join(folder, rec.flagFilename), "");
+    }
+    Object.assign(day, { newGrandTotal: rec.newGrandTotal, writtenAt: this.now(), txnCount: rec.txnCount });
+    this.save();
+    log.info(`[Araneta] wrote ${rec.filename} (${rec.txnCount} sales)${day.closedAt ? " + flag" : ""}`);
+    return rec;
+  }
+
+  close(d, { oldGrandTotal, zCount } = {}) {
+    const day = this.day(d);
+    if (typeof oldGrandTotal === "number") day.oldGrandTotal = oldGrandTotal;
+    if (zCount) day.zCount = zCount;
+    day.closedAt = this.now();
+    this.save();
+    const rec = this.write(d);
+    this.prune();
+    return rec;
+  }
+
+  /** Last n days for the window and /status. */
+  days(n = 7) {
+    return Object.entries(this.state.days)
+      .sort(([a], [b]) => (a < b ? 1 : -1))
+      .slice(0, n)
+      .map(([d, v]) => ({ day: d, ...v }));
+  }
+
+  prune(now = this.now()) {
+    const cutoff = moment(now).tz(TIMEZONE).subtract(KEEP_DAYS, "days").format("YYMMDD");
+    for (const f of fs.readdirSync(this.txnDir)) {
+      if (f.slice(0, 6) < cutoff) fs.rmSync(path.join(this.txnDir, f), { force: true });
+    }
+    // The newest day stays: it seeds the next Old Grand Total and Z-count.
+    const keys = Object.keys(this.state.days).sort();
+    for (const d of keys.slice(0, -1)) if (d < cutoff) delete this.state.days[d];
+    this.save();
+  }
+}
+
+let instance = null;
+const aranetaStore = () => (instance ||= new AranetaStore());
+
+module.exports = { AranetaStore, aranetaStore };

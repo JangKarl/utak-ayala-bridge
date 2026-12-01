@@ -132,6 +132,35 @@ marked verified. Different → the cloud file is sent as the next attempt
 | POST | `/acc/transaction` | `{ txns: [{ key, val }] }`: raw RTDB transactions; a re-send replaces |
 | POST | `/acc/close` | `{ shiftKey, terminal, count, lastReceiptNo? }`: starts the deadline |
 
+## Araneta Mode (Araneta City LSMS)
+
+Araneta's COIN application collects one file per business day from
+`C:\ARANETA` (tray/window can change it; env `ARANETA_FOLDER`). Tablets pair
+over HTTPS like Ayala (store code = mall code + contract number) and POST each sale; the bridge keeps the day's sales in `C:\UTAK\Temp\araneta`
+and **rewrites `MMDDYYYY.txt` after every request**. The close also writes the
+empty flag `Z<MMDDYYYY>.FLG`.
+
+- **Record:** `src/araneta/buildRecord.js`, one comma-separated line of 66
+  fields, CRLF, 2 decimals. Field 65 is the time (hhmmss), 66 the date
+  (mmddyyyy), as Araneta's sample file has them (the guide's section 6 swaps them).
+- **Formulas (tie to Araneta's sample):** GS = cash + charge payments + total
+  discount; NGT = OGT + cash + charge; VAT = VS / 1.12 × 0.12;
+  NS = GS − VAT − TD − SC − OC − OT; TS = GS − TD − SC − OC. VS and NVS come
+  from the items, so GS can differ from VS + NVS + SC + TD by rounding, exactly
+  as in Araneta's own sample.
+- **Grand total:** the close's `oldGrandTotal` (from the POS) wins; otherwise the
+  previous day's NGT on this PC, else `config.startingGrandTotal`.
+- **Tenant values** arrive in `config` with each request (from the POS's mode
+  settings): `mallCode`, `contractNumber`, `outletNumber`, `salesType`,
+  `openField3`, `openField4`, `posNumber`, `serialNumber`, optional
+  `discountMap` / `tenderMap` overrides (lowercase POS type → field).
+
+| Method | Route (Araneta mode only) | Purpose |
+|---|---|---|
+| GET | `/status`, `/araneta/status` | Health, folder, last 7 days |
+| POST | `/araneta/transaction` | `{ day?, txns: [{ key, val }], config? }`: a re-send replaces; rewrites that day's file |
+| POST | `/araneta/close` | `{ day, oldGrandTotal?, zCount?, txns?, config? }`: final file + flag |
+
 ## Architecture
 
 Two cooperating layers, intentionally separable:
