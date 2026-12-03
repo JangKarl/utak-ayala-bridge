@@ -118,7 +118,8 @@ class AranetaStore {
       // ponytail: empty flag file; the guide gives no content for it.
       atomicWriteFile(path.join(folder, rec.flagFilename), "");
     }
-    Object.assign(day, { newGrandTotal: rec.newGrandTotal, writtenAt: this.now(), txnCount: rec.txnCount });
+    // Keep the Z-count used, so the next day counts up from it even if the POS never sends one.
+    Object.assign(day, { newGrandTotal: rec.newGrandTotal, zCount: rec.zCount, writtenAt: this.now(), txnCount: rec.txnCount });
     this.save();
     log.info(`[Araneta] wrote ${rec.filename} (${rec.txnCount} sales)${day.closedAt ? " + flag" : ""}`);
     return rec;

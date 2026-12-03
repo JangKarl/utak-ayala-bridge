@@ -6,7 +6,7 @@ const TZ = "Asia/Manila";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const money = (n) => r2(n).toFixed(2);
-// The record is comma-delimited and must not carry blanks or stray commas.
+// The record is comma-delimited and must not carry blanks or stray commas (unset = 0, manual 5.3).
 const text = (v, dflt) => {
   const s = String(v ?? "").replace(/,/g, " ").trim();
   return s || String(dflt);
@@ -137,8 +137,8 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
   const at = lastKey ? moment.unix(lastKey).tz(TZ) : date.clone().startOf("day");
 
   const fields = [
-    text(config.mallCode, ""), // 1
-    text(config.contractNumber, ""), // 2
+    text(config.mallCode, 0), // 1
+    text(config.contractNumber, 0), // 2
     text(config.openField3, 1), // 3
     text(config.openField4, "OF2"), // 4
     text(config.outletNumber, 0), // 5
@@ -169,7 +169,7 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     LT, // 51 ending invoice
     ...["CASH", "GC", "DEBIT", "OTHER", "MC", "VISA", "AMEX", "DINERS", "JCB", "CARD"].map((f) => tenderCount[f]), // 52-61
     text(config.posNumber, 1), // 62
-    text(config.serialNumber, ""), // 63
+    text(config.serialNumber, 0), // 63
     zCount, // 64
     at.format("HHmmss"), // 65 time (Araneta's sample: field 65 is the time)
     date.format("MMDDYYYY"), // 66 date
@@ -180,6 +180,7 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     flagFilename: `Z${date.format("MMDDYYYY")}.FLG`,
     content: fields.join(",") + "\r\n",
     newGrandTotal: NGT,
+    zCount,
     txnCount: txns.length,
   };
 }

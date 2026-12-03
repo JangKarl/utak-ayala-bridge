@@ -91,3 +91,23 @@ test("a refund nets out of tenders, sales and the grand total, like the POS Z", 
   assert.strictEqual(n(9), +(n(29) - n(22) - n(45)).toFixed(2)); // NS ties
   assert.deepStrictEqual([n(47), n(48), n(49), n(52)], [21, 22, 2, 0]);
 });
+
+test("Z-count counts up across days when the POS sends none", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "araneta-"));
+  process.env.ARANETA_FOLDER = path.join(dir, "ARANETA");
+  const { AranetaStore } = require("../src/services/aranetaStore.service");
+  const store = new AranetaStore(path.join(dir, "state"));
+  store.setConfig({ startingZCount: 5 });
+  const z = ["261125", "261126", "261127"].map((d) => {
+    store.putTxns([DAY[0]], d);
+    return f(fields(store.close(d)), 64);
+  });
+  assert.deepStrictEqual(z, ["5", "6", "7"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("no field is blank when the settings are missing", () => {
+  const a = fields(buildRecord({ day: "261125", txns: DAY }));
+  assert.deepStrictEqual(a.map((v, i) => (v === "" ? i + 1 : 0)).filter(Boolean), []);
+  assert.deepStrictEqual([f(a, 1), f(a, 2), f(a, 63)], ["0", "0", "0"]);
+});
