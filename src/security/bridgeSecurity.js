@@ -120,6 +120,20 @@ class BridgeSecurity {
       }
     }
   }
+  // Cloud reprocess key per account, handed over by a paired POS. Kept readable: the bridge sends it to fun.
+  setCloudKey(grant, key) {
+    text(key, "cloud key", /^[a-f0-9]{64}$/);
+    const cloud = { ...(this.state.cloud || {}), [grant.uid]: { key, ccode: grant.ccode, at: Date.now() } };
+    this.save({ ...this.state, cloud });
+    this.rejectedCloud?.delete(grant.uid);
+    log.info("[Cloud] Stored reprocess key for uid=" + grant.uid + " ccode=" + grant.ccode + " from " + grant.deviceName);
+  }
+  // The cloud refused this account's key (e.g. another tablet rotated it): ask the POS for a new one.
+  rejectCloudKey(uid) { (this.rejectedCloud ||= new Set()).add(uid); }
+  cloudKeyNeeded(uid) { return !this.state.cloud?.[uid] || !!this.rejectedCloud?.has(uid); }
+  cloudKeys() {
+    return Object.entries(this.state.cloud || {}).map(([uid, c]) => ({ uid, key: c.key, ccode: c.ccode }));
+  }
   devices() {
     return this.state.credentials.map(({ tokenHash, ...info }) => info);
   }

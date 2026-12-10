@@ -16,6 +16,7 @@ const { getLocalIPAddress, listLocalIPv4Addresses } = require("./src/utils");
 const ayalaRoutes = require("./src/routes/ayala.routes");
 const { initJobs, restartJobs } = require("./src/jobs/ayala.job");
 const { startTimeWatcher } = require("./src/jobs/timeWatcher");
+const { startCloudReprocessJob } = require("./src/jobs/ayalaCloudReprocess.job");
 
 // Ensure uploads directory exists in user's home (production friendly)
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -36,6 +37,7 @@ const startServer = (security) => new Promise((resolve, reject) => {
 
     // Initialize scheduled jobs
     initJobs();
+    startCloudReprocessJob(security);
 
     // Watch for system clock changes (e.g., manual changes during demos)
     startTimeWatcher(() => {

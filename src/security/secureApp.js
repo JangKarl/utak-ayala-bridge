@@ -32,6 +32,10 @@ function createSecureApp(security, routes) {
       next();
     } catch (e) { next(e); }
   });
+  app.get("/cloud/credential", (req, res) => res.json({ needed: security.cloudKeyNeeded(req.bridgeGrant.uid) }));
+  app.post("/cloud/credential", (req, res, next) => {
+    try { security.setCloudKey(req.bridgeGrant, req.body.key); res.json({ ok: true }); } catch (e) { next(e); }
+  });
   app.use("/", routes);
   app.use((err, req, res, next) => {
     const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
