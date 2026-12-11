@@ -12,6 +12,25 @@ const text = (v, dflt) => {
   return s || String(dflt);
 };
 
+// COIN's record structure ACI66 (Araneta's CoinClient.ser): COIN rejects the whole file on any miss.
+const COIN_STRUCTURE = ["string10", "string20", "long10", "string10", "long10", "float16", "float16", "string6",
+  ...Array(38).fill("float16"), ...Array(15).fill("long10"), "string5", "string30", "long10", "time", "date"];
+const COIN_FIELDS = { 1: "Mall Code", 2: "Contract Number", 3: "Open Field 3", 4: "Open Field 4", 5: "Outlet Number", 8: "Sales Type", 62: "POS Number", 63: "Serial Number" };
+
+/** What COIN's validator would reject in this record, one line per field. */
+function coinProblems(fields) {
+  return fields.flatMap((raw, i) => {
+    const v = String(raw);
+    const [, type, len] = COIN_STRUCTURE[i].match(/^([a-z]+)(\d*)/);
+    const ok = type === "string" ? v.length <= len
+      : type === "long" ? /^-?\d+$/.test(v) && v.length <= len
+      : type === "float" ? Number.isFinite(Number(v)) && v.length <= len
+      : true;
+    const kind = type === "string" ? `at most ${len} characters` : `a number of at most ${len} digits`;
+    return ok ? [] : [`Field ${i + 1}${COIN_FIELDS[i + 1] ? ` (${COIN_FIELDS[i + 1]})` : ""} must be ${kind}: "${v}"`];
+  });
+}
+
 const DISCOUNT_FIELDS = ["RD", "ED", "SCD", "VD", "PWD", "OD"];
 const TENDERS = ["GC", "DEBIT", "OTHER", "MC", "VISA", "AMEX", "DINERS", "JCB", "CARD"];
 
@@ -182,7 +201,8 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     newGrandTotal: NGT,
     zCount,
     txnCount: txns.length,
+    problems: coinProblems(fields),
   };
 }
 
-module.exports = { buildRecord, discountField, tenderField };
+module.exports = { buildRecord, coinProblems, discountField, tenderField };

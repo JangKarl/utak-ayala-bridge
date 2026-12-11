@@ -111,3 +111,11 @@ test("no field is blank when the settings are missing", () => {
   assert.deepStrictEqual(a.map((v, i) => (v === "" ? i + 1 : 0)).filter(Boolean), []);
   assert.deepStrictEqual([f(a, 1), f(a, 2), f(a, 63)], ["0", "0", "0"]);
 });
+
+// COIN rejected exactly these settings in a run of its own validator (ACI66, 2026-12-11).
+test("flags the settings COIN's validator rejects", () => {
+  const good = buildRecord({ day: "261125", txns: DAY, config: { mallCode: "GW", contractNumber: "1010000001223", outletNumber: 1, posNumber: 1, serialNumber: "41958DD312D2" } });
+  assert.deepStrictEqual(good.problems, []);
+  const bad = buildRecord({ day: "261125", txns: DAY, config: { outletNumber: "A1", posNumber: "POS-0001", serialNumber: "X".repeat(31) } });
+  assert.deepStrictEqual(bad.problems.map((p) => p.split(" (")[0]), ["Field 5", "Field 62", "Field 63"]);
+});

@@ -119,9 +119,10 @@ class AranetaStore {
       atomicWriteFile(path.join(folder, rec.flagFilename), "");
     }
     // Keep the Z-count used, so the next day counts up from it even if the POS never sends one.
-    Object.assign(day, { newGrandTotal: rec.newGrandTotal, zCount: rec.zCount, writtenAt: this.now(), txnCount: rec.txnCount });
+    Object.assign(day, { newGrandTotal: rec.newGrandTotal, zCount: rec.zCount, writtenAt: this.now(), txnCount: rec.txnCount, problems: rec.problems });
     this.save();
     log.info(`[Araneta] wrote ${rec.filename} (${rec.txnCount} sales)${day.closedAt ? " + flag" : ""}`);
+    if (rec.problems.length) log.error(`[Araneta] COIN will reject ${rec.filename}: ${rec.problems.join("; ")}`);
     return rec;
   }
 

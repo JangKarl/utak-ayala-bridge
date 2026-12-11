@@ -210,7 +210,9 @@ function renderAraneta(s) {
   $("ar-folder").textContent = a.folder;
   $("ar-days").innerHTML = a.days.length
     ? a.days.map((d) => `<tr><td>${esc(dayLabel(d.day))}</td>
-        <td>${d.closedAt ? `<span class="chip ok">Closed</span>` : `<span class="chip warn">Open</span>`}</td>
+        <td>${d.problems?.length
+          ? `<span class="chip bad" title="${esc(d.problems.join("\n"))}">COIN will reject</span> <span class="muted">${esc(d.problems[0])}</span>`
+          : d.closedAt ? `<span class="chip ok">Closed</span>` : `<span class="chip warn">Open</span>`}</td>
         <td class="num">${d.txnCount || 0}</td><td class="num">${esc(peso2(d.newGrandTotal))}</td><td>${esc(when(d.writtenAt))}</td></tr>`).join("")
     : `<tr><td colspan="5" class="empty">No files yet. The first sale from a paired tablet writes today's file.</td></tr>`;
 }
