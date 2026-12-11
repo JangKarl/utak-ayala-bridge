@@ -30,6 +30,7 @@ if (MALL === "acc") {
     routes: require("./src/routes/acc.routes"),
     initJobs: job.initAccJobs,
     restartJobs: job.restartAccJobs,
+    startCloud: () => {},
   };
 } else if (MALL === "araneta") {
   // Files are rewritten on each request; there is nothing to schedule.
@@ -37,6 +38,7 @@ if (MALL === "acc") {
     routes: require("./src/routes/araneta.routes"),
     initJobs: () => {},
     restartJobs: () => {},
+    startCloud: () => {},
   };
 } else {
   const job = require("./src/jobs/ayala.job");
@@ -44,6 +46,7 @@ if (MALL === "acc") {
     routes: require("./src/routes/ayala.routes"),
     initJobs: job.initJobs,
     restartJobs: job.restartJobs,
+    startCloud: require("./src/jobs/ayalaCloudReprocess.job").startCloudReprocessJob,
   };
 }
 
@@ -65,6 +68,7 @@ const startServer = (security) => new Promise((resolve, reject) => {
 
     // Initialize scheduled jobs
     mall.initJobs();
+    mall.startCloud(security);
 
     // Watch for system clock changes (e.g., manual changes during demos)
     startTimeWatcher(() => {
