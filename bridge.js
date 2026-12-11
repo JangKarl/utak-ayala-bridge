@@ -38,7 +38,7 @@ if (MALL === "acc") {
     routes: require("./src/routes/araneta.routes"),
     initJobs: () => {},
     restartJobs: () => {},
-    startCloud: () => {},
+    startCloud: require("./src/jobs/aranetaCloudReprocess.job").startAranetaCloudJob,
   };
 } else {
   const job = require("./src/jobs/ayala.job");

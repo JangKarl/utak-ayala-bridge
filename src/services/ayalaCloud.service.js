@@ -1,11 +1,11 @@
-// UTAK cloud Ayala reprocess endpoints (fun/functions/mall/ayala). Each paired
+// UTAK cloud reprocess endpoints (fun/functions/mall/<mall>). Each paired
 // account proves itself with the bridge key its POS handed over (/cloud/credential).
 const BASE =
   process.env.AYALA_CLOUD_URL || "https://us-central1-posfire-8d2cb.cloudfunctions.net/";
 const TIMEOUT_MS = 60 * 1000;
 
-async function call(fn, { uid, key }, { query = {}, body } = {}) {
-  const url = new URL(`mall-ayala-${fn}`, BASE);
+async function call(mall, fn, { uid, key }, { query = {}, body } = {}) {
+  const url = new URL(`mall-${mall}-${fn}`, BASE);
   url.search = new URLSearchParams({ user: uid, ...query }).toString();
   const res = await fetch(url, {
     method: body ? "POST" : "GET",
@@ -27,8 +27,10 @@ async function call(fn, { uid, key }, { query = {}, body } = {}) {
   return res.json();
 }
 
-module.exports = {
-  pending: (cred, version) => call("pending", cred, { query: { version } }),
-  download: (cred, shift) => call("download", cred, { query: { shift } }),
-  ack: (cred, ack) => call("ack", cred, { body: ack }),
-};
+const cloudService = (mall) => ({
+  pending: (cred, version) => call(mall, "pending", cred, { query: { version } }),
+  download: (cred, shift) => call(mall, "download", cred, { query: { shift } }),
+  ack: (cred, ack) => call(mall, "ack", cred, { body: ack }),
+});
+
+module.exports = { ...cloudService("ayala"), cloudService };
