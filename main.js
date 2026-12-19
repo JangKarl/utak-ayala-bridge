@@ -108,6 +108,8 @@ const AUTO_INSTALL_RETRY_MS = 15 * 60 * 1000; // 15 minutes
 // Old POS (pre-HTTPS builds) reach the bridge on HTTP 3800 until this is turned
 // off for the store. On by default so updating the bridge never strands them.
 async function setLegacyHttp(enabled) {
+  // No Araneta POS predates pairing; an open port would let anyone on the LAN write the Z flag.
+  if (MALL === "araneta") enabled = false;
   if (enabled && !legacyServer) {
     try {
       legacyServer = await startLegacyServer();
@@ -311,7 +313,9 @@ function buildAndSetTrayMenu(localIP) {
         ? aranetaMenuItems()
         : ayalaMenuItems(localIP)),
     { label: `HTTPS Port: ${PORT}`, enabled: false },
-    { label: `Allow old POS (HTTP port ${LEGACY_HTTP_PORT})`, type: "checkbox", checked: !!legacyServer, click: toggleLegacyHttp },
+    ...(MALL === "araneta"
+      ? []
+      : [{ label: `Allow old POS (HTTP port ${LEGACY_HTTP_PORT})`, type: "checkbox", checked: !!legacyServer, click: toggleLegacyHttp }]),
     { label: "Pair / Revoke POS", click: () => showPairingWindow(bridgeSecurity, getEffectiveIP) },
     { label: "Certificate expires: " + new Date(bridgeSecurity.state.identity.expiresAt).toLocaleDateString(), enabled: false },
     { label: "Renew HTTPS Certificate", click: async () => {

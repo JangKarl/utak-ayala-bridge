@@ -122,6 +122,7 @@ class AranetaStore {
     Object.assign(day, { newGrandTotal: rec.newGrandTotal, zCount: rec.zCount, writtenAt: this.now(), txnCount: rec.txnCount, problems: rec.problems });
     this.save();
     log.info(`[Araneta] wrote ${rec.filename} (${rec.txnCount} sales)${day.closedAt ? " + flag" : ""}`);
+    if (rec.skipped.length) log.error(`[Araneta] ${rec.filename}: skipped unreadable sales ${rec.skipped.join(", ")}`);
     if (rec.problems.length) log.error(`[Araneta] COIN will reject ${rec.filename}: ${rec.problems.join("; ")}`);
     return rec;
   }

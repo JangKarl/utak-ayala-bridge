@@ -135,3 +135,10 @@ test("open writes the day's file before any sale, and never over the sales", () 
   assert.strictEqual(fields({ content: fs.readFileSync(file, "utf8") })[5], "1620.00");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("an unreadable sale is skipped, and the rest of the day still builds", () => {
+  const good = buildRecord({ day: "261125", txns: DAY });
+  const rec = buildRecord({ day: "261125", txns: [...DAY, { key: T(5), val: "x" }] });
+  assert.deepStrictEqual(rec.skipped, [T(5)]);
+  assert.strictEqual(f(fields(rec), 29), f(fields(good), 29));
+});

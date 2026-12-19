@@ -82,10 +82,19 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
   const dMap = config.discountMap || {};
   const tMap = config.tenderMap || {};
 
+  const skipped = [];
   for (const { key, val } of txns) {
     if (!val) continue;
-    const $txn = new Transaction({ key, val });
-    const items = $txn.items.filter(Boolean);
+    let $txn, items, pays;
+    try {
+      $txn = new Transaction({ key, val });
+      items = $txn.items.filter(Boolean);
+      pays = $txn.payments.filter((p) => p.value > 0);
+    } catch (_) {
+      // One unreadable sale must not stop the day's file; the store logs it.
+      skipped.push(String(key));
+      continue;
+    }
     // Refund lines stay in, negative, so a refund nets out the way the POS Z does it.
     const sales = items.filter((i) => !i.original?.voided);
     for (const i of items) {
@@ -121,7 +130,6 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     // A refund or void zeroes the stored payments: credit kept items to the main tender.
     // ponytail: a split payment with a partial refund lands on one tender.
     const kept = sales.reduce((s, i) => s + i.total, 0) / MP;
-    const pays = $txn.payments.filter((p) => p.value > 0);
     const touched = items.some((i) => i.original?.voided || i.original?.refund || i.original?.refunded);
     const lines = !touched && pays.length
       ? pays.map((p) => [p.type, p.value / MP])
@@ -201,6 +209,7 @@ function buildRecord({ day, txns, config = {}, oldGrandTotal = 0, zCount = 1 }) 
     newGrandTotal: NGT,
     zCount,
     txnCount: txns.length,
+    skipped,
     problems: coinProblems(fields),
   };
 }
