@@ -1,6 +1,6 @@
 const {
   app, Tray, Menu, shell, Notification, dialog, safeStorage,
-  clipboard, BrowserWindow, ipcMain, nativeTheme,
+  clipboard, BrowserWindow, ipcMain, nativeTheme, powerSaveBlocker,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const path = require("path");
@@ -952,6 +952,10 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
+    // A reboot must not stop the sending; Araneta also keeps the PC awake for COIN.
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true });
+    if (MALL === "araneta") powerSaveBlocker.start("prevent-app-suspension");
+
     // Start the Express server
     try {
       bridgeSecurity = await BridgeSecurity.open({ file: path.join(app.getPath("userData"), "https-security.bin"), storage: safeStorage });

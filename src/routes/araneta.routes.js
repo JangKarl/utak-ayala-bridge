@@ -45,11 +45,29 @@ router.post(
       const store = aranetaStore();
       store.setConfig(req.body.config);
       const days = store.putTxns(req.body.txns, req.body.day);
-      for (const d of days) store.write(d);
-      res.json({ ok: true, saved: req.body.txns.length, days });
+      const problems = days.flatMap((d) => store.write(d).problems);
+      res.json({ ok: true, saved: req.body.txns.length, days, problems });
     } catch (err) {
       log.error(`[Araneta] transaction failed: ${err.message}`);
       res.status(500).json({ error: "Could not save transaction" });
+    }
+  },
+);
+
+// POST /araneta/open { day, config? }: writes the day's file if it has none yet.
+router.post(
+  "/araneta/open",
+  [body("day").matches(/^\d{6}$/), body("config").optional().isObject()],
+  (req, res) => {
+    if (invalid(req, res)) return;
+    try {
+      const store = aranetaStore();
+      store.setConfig(req.body.config);
+      const rec = store.open(req.body.day);
+      res.json({ ok: true, wrote: rec?.filename || null, problems: rec?.problems || [] });
+    } catch (err) {
+      log.error(`[Araneta] open failed: ${err.message}`);
+      res.status(500).json({ error: "Could not open the day" });
     }
   },
 );
@@ -79,7 +97,7 @@ router.post(
         zCount: zCount == null ? undefined : Number(zCount),
       });
       log.info(`[Araneta] close ${day}: ${rec.filename} + ${rec.flagFilename}`);
-      res.json({ ok: true, file: rec.filename, flag: rec.flagFilename, newGrandTotal: rec.newGrandTotal });
+      res.json({ ok: true, file: rec.filename, flag: rec.flagFilename, newGrandTotal: rec.newGrandTotal, problems: rec.problems });
     } catch (err) {
       log.error(`[Araneta] close failed: ${err.message}`);
       res.status(500).json({ error: "Could not close the day" });

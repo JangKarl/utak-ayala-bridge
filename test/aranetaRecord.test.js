@@ -119,3 +119,18 @@ test("flags the settings COIN's validator rejects", () => {
   const bad = buildRecord({ day: "261125", txns: DAY, config: { outletNumber: "A1", posNumber: "POS-0001", serialNumber: "X".repeat(31) } });
   assert.deepStrictEqual(bad.problems.map((p) => p.split(" (")[0]), ["Field 5", "Field 62", "Field 63"]);
 });
+
+test("open writes the day's file before any sale, and never over the sales", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "araneta-"));
+  process.env.ARANETA_FOLDER = path.join(dir, "ARANETA");
+  const { AranetaStore } = require("../src/services/aranetaStore.service");
+  const store = new AranetaStore(path.join(dir, "state"));
+  store.setConfig({ mallCode: "GW", startingGrandTotal: 500 });
+  const file = path.join(process.env.ARANETA_FOLDER, "11252026.txt");
+  assert.strictEqual(store.open("261125").problems.length, 0);
+  assert.strictEqual(fields({ content: fs.readFileSync(file, "utf8") })[5], "500.00");
+  for (const d of store.putTxns([DAY[0]])) store.write(d);
+  assert.strictEqual(store.open("261125"), null);
+  assert.strictEqual(fields({ content: fs.readFileSync(file, "utf8") })[5], "1620.00");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

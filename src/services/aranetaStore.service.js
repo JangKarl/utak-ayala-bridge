@@ -126,6 +126,11 @@ class AranetaStore {
     return rec;
   }
 
+  /** POS opened: today's file exists from the start, so COIN has one to send every hour. */
+  open(d) {
+    return this.state.days[d]?.writtenAt ? null : this.write(d);
+  }
+
   close(d, { oldGrandTotal, zCount } = {}) {
     const day = this.day(d);
     if (typeof oldGrandTotal === "number") day.oldGrandTotal = oldGrandTotal;
