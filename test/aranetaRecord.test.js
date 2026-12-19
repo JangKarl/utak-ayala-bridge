@@ -131,6 +131,7 @@ test("open writes the day's file before any sale, and never over the sales", () 
   assert.strictEqual(fields({ content: fs.readFileSync(file, "utf8") })[5], "500.00");
   for (const d of store.putTxns([DAY[0]])) store.write(d);
   assert.strictEqual(store.open("261125"), null);
+  assert.strictEqual(fields(store.open("261125", { zCount: 35 }))[63], "35");
   assert.strictEqual(fields({ content: fs.readFileSync(file, "utf8") })[5], "1620.00");
   fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -57,13 +57,13 @@ router.post(
 // POST /araneta/open { day, config? }: writes the day's file if it has none yet.
 router.post(
   "/araneta/open",
-  [body("day").matches(/^\d{6}$/), body("config").optional().isObject()],
+  [body("day").matches(/^\d{6}$/), body("zCount").optional().isInt({ min: 1 }), body("config").optional().isObject()],
   (req, res) => {
     if (invalid(req, res)) return;
     try {
       const store = aranetaStore();
       store.setConfig(req.body.config);
-      const rec = store.open(req.body.day);
+      const rec = store.open(req.body.day, { zCount: req.body.zCount == null ? undefined : Number(req.body.zCount) });
       res.json({ ok: true, wrote: rec?.filename || null, problems: rec?.problems || [] });
     } catch (err) {
       log.error(`[Araneta] open failed: ${err.message}`);
