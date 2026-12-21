@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-<title>Ayala Bridge</title>
+<title>UTAK Mall Bridge</title>
 <style>
 /* Desktop utility window: a fixed header, one scrolling column, Windows-native type. */
 :root{
@@ -62,6 +62,13 @@ select{font:13.5px var(--body);padding:7px 10px;border-radius:7px;border:1px sol
 .ok{color:var(--ok);background:var(--ok-bg)} .warn{color:var(--warn);background:var(--warn-bg)} .bad{color:var(--bad);background:var(--bad-bg)} .idle{color:var(--idle);background:var(--idle-bg)}
 .banner{border-radius:8px;padding:10px 14px;font-weight:600}
 .banner.ok,.banner.bad,.banner.warn{display:block}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.choice{text-align:left;padding:18px;display:flex;flex-direction:column;gap:6px;border-radius:10px;font-weight:400}
+.choice b{font:600 16px var(--display)}
+.choice.current{border-color:var(--brand);background:var(--brand-soft)}
+.confirm{display:flex;flex-direction:column;gap:8px;padding:16px 18px;border:1px solid var(--brand);border-radius:10px;background:var(--brand-soft)}
+.steps{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:13px;list-style:none;padding:0;margin:0}
+.steps li.done{color:var(--ok)} .steps li.now{color:var(--fg);font-weight:600}
 .big{font:600 26px var(--mono);letter-spacing:.01em;color:var(--brand-strong)}
 @media (prefers-color-scheme: dark){.big{color:var(--brand)}}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
@@ -88,7 +95,7 @@ button.view[aria-pressed="true"]{border-color:var(--brand);color:var(--brand-str
 <body>
 <header>
   <img src="../assets/icon.ico" alt="">
-  <h1>Ayala Bridge</h1>
+  <h1>UTAK Mall Bridge</h1>
   <div class="sub" id="hdr"></div>
   <div class="theme" role="group" aria-label="Theme">
     <button data-theme="system" title="Follow Windows">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button>
@@ -96,15 +103,119 @@ button.view[aria-pressed="true"]{border-color:var(--brand);color:var(--brand-str
 </header>
 <main>
 
+  <!-- First run: which mall -->
+  <section id="v-mall" hidden>
+    <div class="card">
+      <h2>Which mall is this laptop for?</h2>
+      <p class="muted">The bridge sends this store's sales files to the mall. Pick carefully: once set, only UTAK support can change it.</p>
+      <div class="choices" id="mall-choices">
+        <button class="choice" data-mall="ayala" data-name="Ayala"><b>Ayala Malls</b><span class="muted">POS tablets send each sale here; the bridge writes Ayala's files.</span></button>
+        <button class="choice" data-mall="acc" data-name="Rockwell"><b>Rockwell / Alabang Town Center</b><span class="muted">The bridge saves each day's ACC sales file (CSV) into the mall's shared folder.</span></button>
+        <button class="choice" data-mall="araneta" data-name="Araneta City"><b>Araneta City</b><span class="muted">The bridge writes each day's LSMS sales file into C:\ARANETA for the COIN application.</span></button>
+      </div>
+      <div class="confirm" id="mall-confirm" hidden>
+        <p><b id="mall-confirm-text"></b></p>
+        <p class="muted">Only UTAK support can change this later. If this laptop is for a different mall, go back now.</p>
+        <div class="row"><button id="btn-mall-back">Back</button><button class="primary" id="btn-mall-ok">Confirm</button></div>
+      </div>
+      <div id="mall-msg" class="banner" hidden></div>
+    </div>
+  </section>
+
+  <!-- ACC setup -->
+  <section id="v-accsetup" hidden>
+    <ol class="steps" id="acc-steps"></ol>
+    <div class="card" id="s-code">
+      <h2>Paste the store's setup code</h2>
+      <p class="muted">In the UTAK Admin: Mall Config → this store → ACC → <b>Generate Bridge Key</b>. Copy the code it shows, then paste it here.</p>
+      <textarea id="code" spellcheck="false" placeholder="Setup code"></textarea>
+      <div class="row">
+        <button id="btn-paste">Paste from clipboard</button>
+        <button class="primary" id="btn-code">Save setup code</button>
+      </div>
+      <div id="code-msg" class="banner" hidden></div>
+    </div>
+    <div class="card" id="s-folder" hidden>
+      <h2>Choose the ACC folder</h2>
+      <p class="muted">The folder the mall collects from: <span class="mono">C:\ACC</span> on this laptop, or the shared folder the mall's IT gave you (for example <span class="mono">\\server\share</span>). The bridge checks it can save files there.</p>
+      <div class="row"><span class="mono" id="folder-now"></span></div>
+      <div class="row">
+        <button id="btn-folder">Choose folder…</button>
+        <button class="primary" id="btn-folder-ok">Use this folder</button>
+      </div>
+      <div id="folder-msg" class="banner" hidden></div>
+    </div>
+  </section>
+
   <!-- Ayala first run -->
   <section id="v-ayalasetup" hidden>
     <div class="card">
-      <h2>Pair the POS tablets with this laptop</h2>
-      <p class="muted">Click <b>Pair a POS</b>, then on each POS: Ayala settings → Secure Bridge → scan the QR code (or type the 6-character code). If this laptop has more than one network, pick the store Wi-Fi or LAN one first.</p>
+      <h2>Point the POS tablets at this laptop</h2>
+      <p class="muted">On each POS: Ayala settings → Bridge IP. Enter this address. If this laptop has more than one network, pick the store Wi-Fi or LAN one.</p>
       <div class="row"><div class="big" id="ay-addr"></div><button id="btn-copy">Copy</button><button class="primary" id="btn-pair">Pair a POS</button></div>
       <div class="row"><label for="ip-setup" class="muted">Network</label><select id="ip-setup"></select></div>
       <div class="row" aria-live="polite"><span class="chip" id="ay-first"></span><span class="muted" id="ay-first-hint"></span></div>
       <div class="row"><button class="primary" id="btn-ay-done">Done</button></div>
+    </div>
+  </section>
+
+  <!-- ACC status -->
+  <section id="v-acc" hidden>
+    <div class="card">
+      <div class="row">
+        <h2>Rockwell sales files</h2>
+        <span class="spacer"></span>
+        <button class="primary" id="btn-send">Send now</button>
+      </div>
+      <div id="send-msg" class="banner" hidden></div>
+      <div class="stats" id="acc-stats"></div>
+    </div>
+    <div class="card">
+      <h3>Last 7 days</h3>
+      <div class="tablebox"><table>
+        <thead><tr><th>Business day</th><th>Status</th><th>File</th><th>Sent</th></tr></thead>
+        <tbody id="days"></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h3>ACC folder</h3>
+      <div class="row"><span class="mono" id="acc-folder"></span></div>
+      <div class="row">
+        <button id="btn-open">Open folder</button>
+        <button id="btn-folder2">Change folder…</button>
+      </div>
+      <div id="folder2-msg" class="banner" hidden></div>
+    </div>
+    <div class="card">
+      <h3>Store setup code</h3>
+      <p class="muted">Replace it only when the Admin generated a new one (for example after replacing this laptop).</p>
+      <textarea id="code2" spellcheck="false" placeholder="New setup code"></textarea>
+      <div class="row"><button id="btn-paste2">Paste from clipboard</button><button id="btn-code2">Save new code</button></div>
+      <div id="code2-msg" class="banner" hidden></div>
+    </div>
+  </section>
+
+  <!-- Araneta status -->
+  <section id="v-araneta" hidden>
+    <div class="card">
+      <h2>Araneta sales files</h2>
+      <div class="row"><span class="muted">Tablets connect to</span><span class="big" id="ar-addr"></span><button id="btn-copy3">Copy</button><button class="primary" id="btn-pair3">Pair / revoke POS</button></div>
+      <div class="row"><label for="ip-araneta" class="muted">Network</label><select id="ip-araneta"></select></div>
+      <div class="row" id="ar-done-row" hidden><button class="primary" id="btn-ar-done">Done</button></div>
+    </div>
+    <div class="card">
+      <h3>Last 7 days</h3>
+      <div class="tablebox"><table>
+        <thead><tr><th>Business day</th><th>Status</th><th>Sales</th><th>New grand total</th><th>Last written</th></tr></thead>
+        <tbody id="ar-days"></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h3>COIN folder</h3>
+      <p class="muted">COIN picks up the files from this folder.</p>
+      <div class="row"><span class="mono" id="ar-folder"></span></div>
+      <div class="row"><button id="btn-open-ar">Open folder</button><button id="btn-folder-ar">Change folder…</button></div>
+      <div id="ar-folder-msg" class="banner" hidden></div>
     </div>
   </section>
 
