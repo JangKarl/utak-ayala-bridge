@@ -50,13 +50,15 @@ class AranetaStore {
 
   /** Appends sales; the latest copy of a transaction wins (refunds, voids). */
   putTxns(txns, d) {
-    const days = new Set();
+    const byDay = {};
     for (const { key, val } of txns) {
       const day = d || AranetaStore.dayOf(key);
-      fs.appendFileSync(path.join(this.txnDir, `${day}.jsonl`), JSON.stringify({ key: String(key), val }) + "\n");
-      days.add(day);
+      byDay[day] = (byDay[day] || "") + JSON.stringify({ key: String(key), val }) + "\n";
     }
-    return [...days];
+    // Flushed because the POS drops its copy on our OK; the leading newline ends a line torn by a power cut.
+    for (const [day, lines] of Object.entries(byDay))
+      fs.appendFileSync(path.join(this.txnDir, `${day}.jsonl`), "\n" + lines, { flush: true });
+    return Object.keys(byDay);
   }
 
   txnList(d) {
