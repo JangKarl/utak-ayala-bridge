@@ -9,7 +9,7 @@ const LEGACY_HTTP_PORT = 3800;
 function startLegacyHttp(routes, port = LEGACY_HTTP_PORT) {
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: "5mb" })); // queued sales drain in one batch
   app.use("/", routes);
   return new Promise((resolve, reject) => {
     const server = http.createServer(app);

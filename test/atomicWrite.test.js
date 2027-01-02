@@ -36,3 +36,16 @@ test("atomicWriteFile result parses back cleanly (no truncation)", () => {
   atomicWriteFile(target, JSON.stringify(payload));
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(target, "utf-8")), payload);
 });
+
+test("atomicWriteFile flushes to disk before the rename, so a power cut can't leave an empty file", (t) => {
+  const steps = [];
+  for (const name of ["fsyncSync", "renameSync"]) {
+    const real = fs[name];
+    t.mock.method(fs, name, (...args) => {
+      steps.push(name);
+      return real(...args);
+    });
+  }
+  atomicWriteFile(tmpFile("flushed.txt"), "66 fields");
+  assert.deepStrictEqual(steps, ["fsyncSync", "renameSync"]);
+});

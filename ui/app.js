@@ -2,14 +2,16 @@
 const $ = (id) => document.getElementById(id);
 const call = (action, arg) => window.bridge(action, arg);
 let state = null;
+let accStep = null; // "code" | "folder" while setting up ACC, else null
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-// Ayala names days MMDDYY.
-const ayDayLabel = (d) =>
-  new Date(2000 + +d.slice(4, 6), +d.slice(0, 2) - 1, +d.slice(2, 4)).toLocaleDateString(undefined, {
+const dayLabel = (d) =>
+  new Date(2000 + +d.slice(0, 2), +d.slice(2, 4) - 1, +d.slice(4, 6)).toLocaleDateString(undefined, {
     weekday: "short", month: "short", day: "numeric",
   });
+// Ayala names days MMDDYY; ACC's dayLabel above reads YYMMDD.
+const ayDayLabel = (d) => dayLabel(d.slice(4, 6) + d.slice(0, 4));
 const when = (ms) => (ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const time = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
@@ -25,8 +27,8 @@ function banner(id, r) {
 }
 
 function show(view) {
-  for (const v of ["v-ayalasetup", "v-ayala"]) $(v).hidden = v !== view;
-  $("v-help").hidden = false;
+  for (const v of ["v-mall", "v-accsetup", "v-ayalasetup", "v-acc", "v-ayala", "v-araneta"]) $(v).hidden = v !== view;
+  $("v-help").hidden = view === "v-mall";
 }
 
 function fillIps(select, s) {
@@ -39,6 +41,39 @@ function fillIps(select, s) {
     select.dataset.html = html;
   }
   select.value = s.pinnedIp || "";
+}
+
+const STATUS = {
+  sent: ["ok", "Sent"],
+  corrected: ["ok", "Corrected"],
+  offline: ["warn", "Sent offline · checking"],
+  queued: ["warn", "Not sent yet"],
+  waiting: ["warn", "Waiting for tablets"],
+  failed: ["bad", "Failed"],
+  closed: ["idle", "Closed"],
+};
+
+function renderAcc(a) {
+  const online = a.online === null ? ["idle", "Checking…"] : a.online ? ["ok", "Online"] : ["bad", "Offline"];
+  $("acc-stats").innerHTML = [
+    ["Internet", `<span class="chip ${online[0]}">${online[1]}</span>`],
+    ["Last check", esc(when(a.lastRunAt))],
+    ["Store POS code", `<span class="mono">${esc(a.posCode || "—")}</span>`],
+    ["Tablets connect to", `<span class="mono">${esc(state.bridgeIp)}:${esc(state.port)}</span>`],
+  ].map(([k, v]) => `<div class="stat"><span>${k}</span><div>${v}</div></div>`).join("");
+  $("days").innerHTML = a.days.length
+    ? a.days.map((r) => {
+        const [cls, label] = STATUS[r.status] || ["idle", r.status];
+        const extra = r.status === "closed" && r.dueAt ? ` · sends by ${time(r.dueAt)}` : "";
+        const via = r.via === "local" ? " (offline)" : r.via === "manual" ? " (manual)" : "";
+        return `<tr><td>${esc(dayLabel(r.day))}</td>
+          <td><span class="chip ${cls}">${label}${extra}</span>${r.error ? `<span class="err">${esc(r.error)}</span>` : ""}</td>
+          <td class="mono">${esc(r.filename || "—")}${via}</td><td>${esc(when(r.at))}</td></tr>`;
+      }).join("")
+    : `<tr><td colspan="4" class="empty">No closed days yet. Each day appears here after the shift is closed on the POS.</td></tr>`;
+  $("acc-folder").textContent = a.folder;
+  $("btn-send").disabled = a.running;
+  $("btn-send").textContent = a.running ? "Sending…" : "Send now";
 }
 
 const peso = (n) => `₱${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -165,6 +200,23 @@ function renderTrail(d) {
     <tbody>${lines.map(([k, vals]) => `<tr><th scope="row">${k}</th>${vals.map((v) => `<td class="num">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
+const peso2 = (n) => (typeof n === "number" ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—");
+
+function renderAraneta(s) {
+  const a = s.araneta;
+  $("ar-addr").textContent = `${s.bridgeIp}:${s.port}`;
+  fillIps($("ip-araneta"), s);
+  $("ar-done-row").hidden = !s.welcome;
+  $("ar-folder").textContent = a.folder;
+  $("ar-days").innerHTML = a.days.length
+    ? a.days.map((d) => `<tr><td>${esc(dayLabel(d.day))}</td>
+        <td>${d.problems?.length
+          ? `<span class="chip bad" title="${esc(d.problems.join("\n"))}">COIN will reject</span> <span class="muted">${esc(d.problems[0])}</span>`
+          : d.closedAt ? `<span class="chip ok">Closed</span>` : `<span class="chip warn">Open</span>`}</td>
+        <td class="num">${d.txnCount || 0}</td><td class="num">${esc(peso2(d.newGrandTotal))}</td><td>${esc(when(d.writtenAt))}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">No files yet. The first sale from a paired tablet writes today's file.</td></tr>`;
+}
+
 // Setup screen: turns green the moment a tablet reaches this laptop.
 function renderAyalaFirst(y) {
   const on = y.devices.find((d) => d.online);
@@ -175,7 +227,8 @@ function renderAyalaFirst(y) {
 
 function render(s) {
   state = s;
-  $("hdr").textContent = `v${s.version}${s.beta ? " beta" : ""}${s.updateReady ? ` · update v${s.updateReady} ready` : ""}`;
+  const mallName = { acc: "Rockwell", araneta: "Araneta" }[s.mall] || "Ayala";
+  $("hdr").textContent = `${mallName} · v${s.version}${s.beta ? " beta" : ""}${s.updateReady ? ` · update v${s.updateReady} ready` : ""}`;
   $("foot").textContent = `Bridge running on ${s.bridgeIp}:${s.port}`;
   const addr = `${s.bridgeIp}:${s.port}`;
   $("ay-addr").textContent = addr;
@@ -183,7 +236,29 @@ function render(s) {
   fillIps($("ip-setup"), s);
   fillIps($("ip-status"), s);
   document.querySelectorAll(".theme button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.theme === s.theme));
+  document.querySelectorAll(".choice").forEach((b) => b.classList.toggle("current", b.dataset.mall === s.mall));
 
+  if (s.welcome && !s.mallChosen) return show("v-mall");
+  if (s.mall === "araneta") {
+    renderAraneta(s);
+    return show("v-araneta");
+  }
+  if (s.mall === "acc") {
+    if (!s.acc.setUp && accStep !== "folder") accStep = "code";
+    else if (s.welcome && !accStep) accStep = "folder";
+    if (accStep) {
+      const steps = [["Mall", true], ["Setup code", accStep !== "code"], ["ACC folder", false]];
+      $("acc-steps").innerHTML = steps
+        .map(([n, done], i) => `<li class="${done ? "done" : (accStep === "code" ? i === 1 : i === 2) ? "now" : ""}">${i + 1}. ${n}${done ? " ✓" : ""}</li>`)
+        .join("");
+      $("s-code").hidden = accStep !== "code";
+      $("s-folder").hidden = accStep !== "folder";
+      $("folder-now").textContent = s.acc.folder;
+      return show("v-accsetup");
+    }
+    renderAcc(s.acc);
+    return show("v-acc");
+  }
   if (s.welcome) {
     renderAyalaFirst(s.ayala);
     return show("v-ayalasetup");
@@ -194,15 +269,74 @@ function render(s) {
 
 const refresh = async () => {
   render(await call("state"));
-  if (!$("v-ayala").hidden) renderTrail(picked && (await call("dayDetail", picked)));
+  if (state.mall === "ayala" && !$("v-ayala").hidden) renderTrail(picked && (await call("dayDetail", picked)));
 };
 
 // Actions
+// Picking a mall is final, so it takes a second, explicit Confirm.
+let pendingMall = null;
+const showMallConfirm = (b) => {
+  pendingMall = b?.dataset.mall || null;
+  $("mall-choices").hidden = !!b;
+  $("mall-confirm").hidden = !b;
+  if (b) {
+    $("mall-confirm-text").textContent = `This laptop will send to ${b.dataset.name}.`;
+    $("btn-mall-ok").focus();
+  }
+};
+document.querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => showMallConfirm(b)));
+$("btn-mall-back").addEventListener("click", () => showMallConfirm(null));
+$("btn-mall-ok").addEventListener("click", async () => {
+  $("btn-mall-ok").disabled = true;
+  if (pendingMall !== state.mall) banner("mall-msg", { ok: true, message: "Restarting the bridge for this mall…" });
+  const r = await call("chooseMall", pendingMall);
+  $("btn-mall-ok").disabled = false;
+  if (r?.ok === false) banner("mall-msg", r);
+  refresh();
+});
+
+async function saveCode(input, msgId, next) {
+  const text = $(input).value.trim();
+  if (!text) return banner(msgId, { ok: false, message: "Paste the setup code first." });
+  banner(msgId, { ok: true, message: "Saving and checking for files to send…" });
+  const r = await call("setupCode", text);
+  banner(msgId, r);
+  if (r.saved) {
+    $(input).value = "";
+    if (next) accStep = next;
+  }
+  refresh();
+}
+$("btn-paste").addEventListener("click", async () => ($("code").value = await call("readClipboard")));
+$("btn-paste2").addEventListener("click", async () => ($("code2").value = await call("readClipboard")));
+$("btn-code").addEventListener("click", () => saveCode("code", "code-msg", "folder"));
+$("btn-code2").addEventListener("click", () => saveCode("code2", "code2-msg"));
+
+$("btn-folder").addEventListener("click", async () => {
+  banner("folder-msg", await call("chooseFolder"));
+  refresh();
+});
+$("btn-folder2").addEventListener("click", async () => {
+  banner("folder2-msg", await call("chooseFolder"));
+  refresh();
+});
+$("btn-folder-ok").addEventListener("click", async () => {
+  await call("finishSetup");
+  accStep = null;
+  refresh();
+});
 $("btn-ay-done").addEventListener("click", async () => {
   await call("finishSetup");
   refresh();
 });
 
+$("btn-send").addEventListener("click", async () => {
+  $("btn-send").disabled = true;
+  $("btn-send").textContent = "Sending…";
+  banner("send-msg", await call("sendNow"));
+  refresh();
+});
+$("btn-open").addEventListener("click", async () => banner("folder2-msg", await call("openFolder")));
 $("btn-open-ay").addEventListener("click", () => call("openFolder"));
 document.querySelectorAll(".theme button").forEach((b) =>
   b.addEventListener("click", async () => {
@@ -217,17 +351,26 @@ $("ay-days").addEventListener("click", (e) => {
   refresh().then(() => $("ay-trail").scrollIntoView({ behavior: "smooth", block: "start" }));
 });
 $("btn-folder-ay").addEventListener("click", async () => banner("ay-folder-msg", await call("chooseFolder")));
-for (const id of ["btn-copy", "btn-copy2"]) {
+for (const id of ["btn-copy", "btn-copy2", "btn-copy3"]) {
   $(id).addEventListener("click", async () => {
     await call("copyAddress");
     $(id).textContent = "Copied ✓";
     setTimeout(() => ($(id).textContent = "Copy"), 1500);
   });
 }
+for (const id of ["btn-pair", "btn-pair2", "btn-pair3"]) $(id).addEventListener("click", () => call("pair"));
+$("btn-open-ar").addEventListener("click", async () => banner("ar-folder-msg", await call("openFolder")));
+$("btn-folder-ar").addEventListener("click", async () => {
+  banner("ar-folder-msg", await call("chooseFolder"));
+  refresh();
+});
+$("btn-ar-done").addEventListener("click", async () => {
+  await call("finishSetup");
+  refresh();
+});
 $("btn-logs").addEventListener("click", () => call("openLogs"));
-for (const id of ["btn-pair", "btn-pair2"]) $(id).addEventListener("click", () => call("pair"));
 $("btn-fix").addEventListener("click", () => call("fixConnection"));
-for (const id of ["ip-setup", "ip-status"]) {
+for (const id of ["ip-setup", "ip-status", "ip-araneta"]) {
   $(id).addEventListener("change", async (e) => {
     await call("setBridgeIp", e.target.value);
     refresh();

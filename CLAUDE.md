@@ -1,4 +1,4 @@
-# Ayala Bridge — Project Guide
+# UTAK Mall Bridge (ayala-bridge) — Project Guide
 
 > Companion doc for AI agents and new contributors. Authoritative current
 > reference. (An older `.github/copilot-instructions.md` exists but is partly
@@ -63,13 +63,103 @@ when the bridge is idle (see the updater guards in `main.js`).
 at the stable build. Promote by publishing the same code as `2.53.0` with
 `npm run publish`; beta PCs move to it because `2.53.0` > `2.53.0-beta.x`.
 
-**Window:** `ui/` is the setup and status window (last 7 business days from the
-pickup folder, each day's hourly/EOD trail, tablets, folder). It opens on a
-fresh install, from a tray click, or when the shortcut is opened again; closing
-hides it to the tray. It reaches `main.js` only through `uiActions`.
-
 **Build gotcha:** `assets/icon.ico` must contain a 256×256 layer or the NSIS
 build fails.
+
+## Mall Selector (Ayala / ACC)
+
+One app serves both malls. The mall is picked **once**, on a fresh install's
+setup screen (with a Confirm step), and saved as `mall` in `config.json`;
+`main.js` passes it as `BRIDGE_MALL` and **restarts** on change. **Unset means
+Ayala**: every PC installed before the selector keeps working unchanged.
+
+**It is locked after that.** The tray only shows the mall, and the window's
+`chooseMall` refuses. A wrong switch stops a store's files while the tray
+still says Running. A fresh install is one with no `lastVersion` (saved since
+v2.51.0) **and** no `C:\UTAK\Temp\terminal_registry.json`, so an Ayala PC
+updating from an older build never gets the picker. PCs from before the selector (no `mall`, no `welcome`)
+count as locked to Ayala. Uninstalling does not reset it: `config.json` stays.
+
+**Support reset:** quit the bridge, delete the `"mall"` line from
+`%APPDATA%\ayala-bridge\config.json`, add `"welcome": true`, start it again.
+The setup screen asks for the mall. For testing both modes on one PC, run a
+second profile instead: `npx electron . --user-data-dir=<folder>`.
+`bridge.js` loads only the selected mall's routes and jobs (Ayala's services
+hydrate state and create `C:\AYALA` folders at require time).
+
+The visible name is **UTAK Mall Bridge**. `appId`, package name, install folder
+and `%APPDATA%\ayala-bridge` stay as they were: renaming them breaks OTA updates.
+
+## ACC Mode (Rockwell / Alabang Town Center)
+
+Shown to stores as **Rockwell**: Rockwell's malls now require this ACC CSV
+file. The `acc` setting, routes and env names stay as they are, so existing
+ATC installs keep working; only the visible labels changed.
+
+ACC wants one CSV per business day, `MMDDYYCC.csv`, in a shared folder that
+ACC's Pollsys collects. Two paths keep it on time and correct:
+
+| Path | How | When |
+|---|---|---|
+| Cloud (primary) | `fun` functions `mall-acc-pending` / `-download` / `-ack` | Internet up, and the cloud holds at least as many sales as the laptop |
+| Local (offline) | Tablets POST each sale + shift close; the bridge builds the file | Nothing sent `ACC_DEADLINE_MIN` (default 60) after the last close |
+
+Once online, every local file is compared with the cloud's, only for days the
+cloud has seen close and only when it holds ≥ the laptop's sale count. Same →
+marked verified. Different → the cloud file is sent as the next attempt
+(`CC` + 1). The cloud stays the source of truth for grand totals.
+
+- **Generator:** `src/acc-core/` is a **generated copy** of
+  `fun/functions/mall/acc/_core` + `shared/models/Transaction*.js`. Never edit
+  it here: change `fun`, run `node scripts/sync-acc-core.js [path-to-fun]`, and
+  commit the copy with the refreshed `test/fixtures/acc/`.
+  `test/accCore.test.js` is the same golden file the cloud tests, so drift
+  fails the build.
+- **Services:** `accStore.service.js` (sales as JSON lines per day + state in
+  `C:\UTAK\Temp\acc`; 45-day retention; unchecked offline days are never
+  pruned), `accCloud.service.js` (HTTP, `x-bridge-key`), `accSender.service.js`
+  (the rules above; one failing day never blocks the others). The job runs
+  every 5 minutes (`src/jobs/acc.job.js`) and right after any `/acc/close`.
+- **Setup:** tray → **Paste ACC Setup Code** (base64 `{"u": uid, "k": key}`,
+  copied from the Admin) and **Select ACC Folder** (local or `\\server\share`,
+  default `C:\ACC`). Env: `ACC_UID`, `ACC_KEY`, `ACC_FOLDER`,
+  `ACC_DEADLINE_MIN`, `ACC_CLOUD_URL` (default prod), `ACC_STATE_DIR`.
+- **Updates** never install while a sync is running (`accSender().running`).
+
+| Method | Route (ACC mode only) | Purpose |
+|---|---|---|
+| GET | `/status`, `/acc/status` | Health + last file sent, online state, last error |
+| POST | `/acc/transaction` | `{ txns: [{ key, val }] }`: raw RTDB transactions; a re-send replaces |
+| POST | `/acc/close` | `{ shiftKey, terminal, count, lastReceiptNo? }`: starts the deadline |
+
+## Araneta Mode (Araneta City LSMS)
+
+Araneta's COIN application collects one file per business day from
+`C:\ARANETA` (tray/window can change it; env `ARANETA_FOLDER`). Tablets pair
+over HTTPS like Ayala (store code = mall code + contract number) and POST each sale; the bridge keeps the day's sales in `C:\UTAK\Temp\araneta`
+and **rewrites `MMDDYYYY.txt` after every request**. The close also writes the
+empty flag `Z<MMDDYYYY>.FLG`.
+
+- **Record:** `src/araneta/buildRecord.js`, one comma-separated line of 66
+  fields, CRLF, 2 decimals. Field 65 is the time (hhmmss), 66 the date
+  (mmddyyyy), as Araneta's sample file has them (the guide's section 6 swaps them).
+- **Formulas (tie to Araneta's sample):** GS = cash + charge payments + total
+  discount; NGT = OGT + cash + charge; VAT = VS / 1.12 × 0.12;
+  NS = GS − VAT − TD − SC − OC − OT; TS = GS − TD − SC − OC. VS and NVS come
+  from the items, so GS can differ from VS + NVS + SC + TD by rounding, exactly
+  as in Araneta's own sample.
+- **Grand total:** the close's `oldGrandTotal` (from the POS) wins; otherwise the
+  previous day's NGT on this PC, else `config.startingGrandTotal`.
+- **Tenant values** arrive in `config` with each request (from the POS's mode
+  settings): `mallCode`, `contractNumber`, `outletNumber`, `salesType`,
+  `openField3`, `openField4`, `posNumber`, `serialNumber`, optional
+  `discountMap` / `tenderMap` overrides (lowercase POS type → field).
+
+| Method | Route (Araneta mode only) | Purpose |
+|---|---|---|
+| GET | `/status`, `/araneta/status` | Health, folder, last 7 days |
+| POST | `/araneta/transaction` | `{ day?, txns: [{ key, val }], config? }`: a re-send replaces; rewrites that day's file |
+| POST | `/araneta/close` | `{ day, oldGrandTotal?, zCount?, txns?, config? }`: final file + flag |
 
 ## Architecture
 
@@ -113,7 +203,7 @@ services are **singletons** (`module.exports = new X()`).
 
 | Path | What |
 |---|---|
-| `C:\AYALA\tenant_api\storage\app\OUTGOING` | **`UPLOADS_DIR`** — the mall pickup folder. Only ever holds *final* CSV files. Overridable via tray "Select Directory" (persists `uploadsDir` → `UPLOADS_DIR`). |
+| `C:\AYALA\tenant_api\storage\app\OUTGOING` | **`UPLOADS_DIR`** — the mall pickup folder. Only ever holds *final* CSV files. Overridable via tray "Select Directory" or the window (persists `ayalaFolder` → `UPLOADS_DIR`, restart). The older `uploadsDir` key is deliberately ignored: a load-order bug ignored it from v2.50.0, so PCs that set it have written to the default ever since, and honoring it on update could move files away from the mall's pickup. |
 | `C:\UTAK\Temp` | **`TEMP_DIR`** — hourly draft temp files + the JSON state mirrors below. |
 | `C:\UTAK\Temp\.staging` | **`STAGING_DIR`** — in-progress reprocess rebuild (`EOD…` staging file + backed-up per-transaction files). Under TEMP so the mall never sees partial rebuilds. |
 | `…\TEMP_DIR\terminal_registry.json` | TER_NO → owner device map, per ccode. |
@@ -284,6 +374,20 @@ finalize window is 5 min.
   it via `ENDPOINT(mode)`. The IP watcher notifies on change.
 - Don't write anything non-final into `UPLOADS_DIR` — staging/backups belong in
   `STAGING_DIR`.
+- **Load order:** `constants/ayala.js` reads `UPLOADS_DIR` and `PORT` once, at
+  first require. In `main.js`, nothing that pulls it in may be required before
+  `.env` and `config.json` are applied, or the chosen folder/port is ignored.
+
+## Window (`ui/`)
+
+Tray click or reopening the shortcut shows one window; closing hides it to the
+tray. `ui/app.js` renders `uiState()` from `main.js` and calls `uiActions`
+through `ui/preload.js` (`window.bridge(action, arg)`, our window only).
+- **Ayala:** first-run address screen that turns green when a tablet connects;
+  status with the last 7 business days per store, read from `UPLOADS_DIR` by
+  `src/services/ayalaDays.service.js` (closed / missing a terminal / no end of
+  day / re-sending / open), tablets, copy address, open or change the folder.
+- **ACC:** mall choice, setup code, folder, last 7 days, Send now.
 
 ## Field Support Tools (`tools/`)
 

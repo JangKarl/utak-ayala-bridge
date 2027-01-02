@@ -76,7 +76,8 @@ const nowTz = () => moment.tz(TIMEZONE);
  */
 const atomicWriteFile = (targetPath, content) => {
   const tmp = `${targetPath}.tmp`;
-  fs.writeFileSync(tmp, content);
+  // Flushed first: a rename can outlive a power cut that the data itself does not.
+  fs.writeFileSync(tmp, content, { flush: true });
   try {
     fs.renameSync(tmp, targetPath);
   } catch (err) {

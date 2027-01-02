@@ -100,6 +100,15 @@ test("HTTPS pairing and authenticated routes work with a real Windows certificat
   const accepted = await request("/transaction", { token, body: { data: { CCCODE: device.ccode } } });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.data.device_id, device.deviceId);
+  const cloudKey = "c".repeat(64);
+  assert.equal((await request("/cloud/credential", { body: { key: cloudKey } })).status, 401);
+  assert.equal((await request("/cloud/credential", { token, body: { key: "short" } })).status, 400);
+  assert.equal((await request("/cloud/credential", { token })).data.needed, true);
+  assert.equal((await request("/cloud/credential", { token, body: { key: cloudKey } })).status, 200);
+  assert.deepEqual(security.cloudKeys(), [{ uid: device.uid, key: cloudKey, ccode: device.ccode }]);
+  assert.equal((await request("/cloud/credential", { token })).data.needed, false);
+  security.rejectCloudKey(device.uid);
+  assert.equal((await request("/cloud/credential", { token })).data.needed, true);
   security.revoke(paired.data.credentialId);
   assert.equal((await request("/heartbeat", { token })).status, 401);
   const typedInvite = security.invite(device.ccode, "127.0.0.1");
