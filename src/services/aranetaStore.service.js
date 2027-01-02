@@ -8,6 +8,8 @@ const { buildRecord } = require("../araneta/buildRecord");
 
 const DEFAULT_FOLDER = "C:\\ARANETA";
 const KEEP_DAYS = 45;
+const refundMarks = (val) =>
+  Object.values(val?.items || {}).filter((i) => i && (i.refunded || i.refund || i.voided)).length;
 
 // The day's sales on this PC; every sale rewrites MMDDYYYY.txt in COIN's folder
 // and the close adds Z<MMDDYYYY>.FLG. state.json: { config, days: { YYMMDD: {...} } }
@@ -42,9 +44,10 @@ class AranetaStore {
     return moment.unix(Number(txnKey)).tz(TIMEZONE).format("YYMMDD");
   }
 
+  /** The sender always sends every set value, so one missing here was cleared in the back office. */
   setConfig(config) {
-    if (!config || typeof config !== "object") return;
-    this.state.config = { ...this.state.config, ...config };
+    if (!config || typeof config !== "object" || !Object.keys(config).length) return;
+    this.state.config = { ...config };
     this.save();
   }
 
@@ -73,7 +76,8 @@ class AranetaStore {
       if (!line) continue;
       try {
         const t = JSON.parse(line);
-        byKey.set(t.key, t.val);
+        // An offline tablet can re-send its copy from before another tablet's refund.
+        if (refundMarks(t.val) >= refundMarks(byKey.get(t.key))) byKey.set(t.key, t.val);
       } catch (_) {
         /* torn last line after a power cut */
       }
@@ -81,30 +85,41 @@ class AranetaStore {
     return [...byKey].map(([key, val]) => ({ key, val }));
   }
 
-  /** The POS's own figures win; otherwise carry the previous day's new grand total. */
+  /** UTAK's own total plus the starting one; otherwise carry the previous day's new grand total. */
   oldGrandTotalFor(d) {
+    const starting = Number(this.state.config.startingGrandTotal) || 0;
     const own = this.state.days[d]?.oldGrandTotal;
-    if (typeof own === "number") return own;
+    if (typeof own === "number") return own + starting;
     const prev = Object.keys(this.state.days)
       .filter((k) => k < d && typeof this.state.days[k].newGrandTotal === "number")
       .sort()
       .pop();
     if (prev) return this.state.days[prev].newGrandTotal;
-    return Number(this.state.config.startingGrandTotal) || 0;
+    return starting;
   }
 
   zCountFor(d) {
     const own = this.state.days[d]?.zCount;
-    if (own) return own;
     const prev = Object.keys(this.state.days)
       .filter((k) => k < d && this.state.days[k].zCount)
       .sort()
       .pop();
-    return prev ? this.state.days[prev].zCount + 1 : Number(this.state.config.startingZCount) || 1;
+    if (!prev) return own || Number(this.state.config.startingZCount) || 1;
+    // The POS counts shifts, so a day without one would repeat the last Z-count.
+    return Math.max(own || 0, this.state.days[prev].zCount + 1);
+  }
+
+  /** COIN sends an unflagged day as a forced EOD once a later file exists, so flag those first. */
+  closeEarlier(d) {
+    for (const k of Object.keys(this.state.days).sort()) {
+      const day = this.state.days[k];
+      if (k < d && day?.writtenAt && !day.closedAt) this.close(k);
+    }
   }
 
   /** Rebuilds day d's file in the COIN folder; adds the Z flag once closed. */
   write(d) {
+    this.closeEarlier(d);
     const rec = buildRecord({
       day: d,
       txns: this.txnList(d),
