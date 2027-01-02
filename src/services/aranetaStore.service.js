@@ -100,6 +100,7 @@ class AranetaStore {
 
   zCountFor(d) {
     const own = this.state.days[d]?.zCount;
+    if (own && this.state.days[d].flaggedAt) return own; // already sent as final
     const prev = Object.keys(this.state.days)
       .filter((k) => k < d && this.state.days[k].zCount)
       .sort()
@@ -113,7 +114,8 @@ class AranetaStore {
   closeEarlier(d) {
     for (const k of Object.keys(this.state.days).sort()) {
       const day = this.state.days[k];
-      if (k < d && day?.writtenAt && !day.closedAt) this.close(k);
+      // flaggedAt, not closedAt: a write that failed partway must be tried again.
+      if (k < d && (day?.writtenAt || day?.closedAt) && !day.flaggedAt) this.close(k);
     }
   }
 
@@ -134,6 +136,7 @@ class AranetaStore {
     if (day.closedAt) {
       // ponytail: empty flag file; the guide gives no content for it.
       atomicWriteFile(path.join(folder, rec.flagFilename), "");
+      day.flaggedAt ??= this.now();
     }
     // Keep the Z-count used, so the next day counts up from it even if the POS never sends one.
     Object.assign(day, { newGrandTotal: rec.newGrandTotal, zCount: rec.zCount, writtenAt: this.now(), txnCount: rec.txnCount, problems: rec.problems });
@@ -154,7 +157,7 @@ class AranetaStore {
   close(d, { oldGrandTotal, zCount } = {}) {
     const day = this.day(d);
     if (typeof oldGrandTotal === "number") day.oldGrandTotal = oldGrandTotal;
-    if (zCount) day.zCount = zCount;
+    if (zCount && !day.flaggedAt) day.zCount = zCount;
     day.closedAt = this.now();
     this.save();
     const rec = this.write(d);
